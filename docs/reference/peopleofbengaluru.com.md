@@ -51,7 +51,7 @@ spot, status, city, in_city, note_text, note_emoji, note_expires_at, created_at,
 | Neighbourhoods | Districts: Mylapore (temple), Marina (beach), T. Nagar (dense shops), OMR (glass IT towers) | `src/world/districts.ts` |
 | Brand signage / landmarks | Gopuram with temple tank and red-and-white striped compound wall, lighthouse, Marina beach with palms and sea, kaapi stall | `src/world/landmarks.ts` |
 | Vehicles + animals | Yellow-and-black autos, city buses, bikes, plus cows that wander | `src/entities/traffic.ts` |
-| Archetype bodies | Procedural low-poly characters, archetype + outfit colours from profile | `src/entities/character.ts` |
+| Archetype bodies | Rigged CC0 low-poly humans (Quaternius), outfit per profile, skin/hair tints, Idle/Walk/Run/Wave | `src/entities/humans.ts` |
 | Name tags + open to work | CSS2D tags with name, role · company, and an "Open to work" badge in jasmine-green | `src/ui/labels.ts` |
 | Profile panel | Skewed card with skills, links, note, and a "Say vanakkam 👋" action | `src/ui/card.ts` |
 | Staged loader | "Brewing the filter coffee…", "Raising the gopurams…", "Lighting the streets…", "Calling the autos…" | `src/ui/loader.ts` |

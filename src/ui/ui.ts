@@ -38,6 +38,13 @@ export class UI {
     this.loader.setAttribute('aria-valuenow', String(pct));
   }
 
+  showError(text: string) {
+    this.loader.hidden = false;
+    this.loader.classList.add('error');
+    $('.loader-text', this.loader).textContent = text;
+    $('.loader-pct', this.loader).textContent = '';
+  }
+
   /** Software rendering detected: explain, and let them in anyway. */
   showGpuWarning(): Promise<void> {
     const box = $('#gpu-warning');

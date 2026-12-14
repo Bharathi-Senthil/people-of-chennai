@@ -7,19 +7,9 @@
  * links. Replace with real, opted-in profiles before launch.
  */
 
-export type Archetype = 'developer' | 'designer' | 'founder' | 'researcher' | 'maker' | 'creative';
-export type Outfit = 'pants' | 'veshti' | 'saree' | 'kurta';
-export type Accessory = 'headphones' | 'glasses' | 'cap' | 'lanyard' | 'jasmine' | 'none';
+import type { HumanLook } from '../entities/humans';
 
-export interface Appearance {
-  skin: string;
-  hair: string;
-  top: string;
-  bottom: string;
-  outfit: Outfit;
-  accessory: Accessory;
-  longHair?: boolean;
-}
+export type Archetype = 'developer' | 'designer' | 'founder' | 'researcher' | 'maker' | 'creative';
 
 /** A sidewalk spot on block (bx, bz): side of the block and 0..1 along it, or an exact point. */
 export type Spot = { block: [number, number]; side: 'n' | 's' | 'e' | 'w'; t: number } | { at: [number, number]; facing: number };
@@ -35,13 +25,14 @@ export interface Person {
   links: { portfolio?: string; linkedin?: string; x?: string };
   note?: { text: string; emoji: string };
   archetype: Archetype;
-  look: Appearance;
+  look: HumanLook;
   spot: Spot;
   sample: boolean;
 }
 
-const SKIN = ['#8D5524', '#A0662F', '#C68642', '#7A4A1F', '#B5773B', '#9B6A3C'];
-const HAIR = ['#1B1410', '#2A1D15', '#3B2A20', '#151515'];
+/** Skin tones and hair colours used for everyone in the city (sRGB). */
+export const SKIN = ['#8D5524', '#A0662F', '#B97A45', '#6F4220', '#A86B3C', '#93603A'];
+export const HAIR = ['#141010', '#21170F', '#2E2119', '#0E0E0E'];
 
 export const PEOPLE: Person[] = [
   {
@@ -55,7 +46,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#' },
     note: { text: 'Ask me about the kolam pattern generator I am building.', emoji: '🌸' },
     archetype: 'designer',
-    look: { skin: SKIN[2], hair: HAIR[0], top: '#7B2CBF', bottom: '#7B2CBF', outfit: 'saree', accessory: 'jasmine', longHair: true },
+    look: { model: 'w-formal', skin: SKIN[2], hair: HAIR[0], tint: { LimeGreen: '#7B2CBF' } },
     spot: { block: [3, 2], side: 'e', t: 0.25 },
     sample: true,
   },
@@ -69,7 +60,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#', x: '#' },
     note: { text: 'Shipping a Tamil keyboard for the web this month.', emoji: '⌨️' },
     archetype: 'developer',
-    look: { skin: SKIN[0], hair: HAIR[1], top: '#2A9D8F', bottom: '#264653', outfit: 'pants', accessory: 'headphones' },
+    look: { model: 'm-hoodie', skin: SKIN[0], hair: HAIR[1], tint: { Purple: '#2A9D8F' } },
     spot: { block: [4, 1], side: 'w', t: 0.6 },
     sample: true,
   },
@@ -83,7 +74,7 @@ export const PEOPLE: Person[] = [
     skills: ['Fundraising', 'Supply chain', 'Python'],
     links: { linkedin: '#', x: '#' },
     archetype: 'founder',
-    look: { skin: SKIN[4], hair: HAIR[0], top: '#E63946', bottom: '#F1FAEE', outfit: 'kurta', accessory: 'glasses', longHair: true },
+    look: { model: 'w-suit', skin: SKIN[4], hair: HAIR[0] },
     spot: { block: [5, 2], side: 'w', t: 0.4 },
     sample: true,
   },
@@ -97,7 +88,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#' },
     note: { text: 'Testing our sand-sifting robot here every Sunday morning.', emoji: '🤖' },
     archetype: 'maker',
-    look: { skin: SKIN[3], hair: HAIR[2], top: '#F4A261', bottom: '#3D405B', outfit: 'pants', accessory: 'cap' },
+    look: { model: 'm-beach', skin: SKIN[3], hair: HAIR[2] },
     spot: { at: [150, -24], facing: -Math.PI / 2 },
     sample: true,
   },
@@ -110,7 +101,7 @@ export const PEOPLE: Person[] = [
     skills: ['PyTorch', 'Forecasting', 'SQL'],
     links: { linkedin: '#', portfolio: '#' },
     archetype: 'researcher',
-    look: { skin: SKIN[1], hair: HAIR[0], top: '#3A86FF', bottom: '#1D3557', outfit: 'pants', accessory: 'lanyard', longHair: true },
+    look: { model: 'w-casual', skin: SKIN[1], hair: HAIR[0], tint: { Orange: '#1D3557' } },
     spot: { block: [4, 5], side: 'n', t: 0.35 },
     sample: true,
   },
@@ -124,7 +115,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', x: '#' },
     note: { text: 'Bring me your broken radio. I will bring the soldering iron.', emoji: '🔧' },
     archetype: 'maker',
-    look: { skin: SKIN[0], hair: HAIR[3], top: '#F1FAEE', bottom: '#F8F4E3', outfit: 'veshti', accessory: 'none' },
+    look: { model: 'm-worker', skin: SKIN[0], hair: HAIR[3] },
     spot: { block: [1, 2], side: 'e', t: 0.3 },
     sample: true,
   },
@@ -137,7 +128,7 @@ export const PEOPLE: Person[] = [
     skills: ['Field research', 'Accessibility', 'Tamil UX writing'],
     links: { linkedin: '#' },
     archetype: 'designer',
-    look: { skin: SKIN[2], hair: HAIR[1], top: '#FFBE0B', bottom: '#FFBE0B', outfit: 'saree', accessory: 'jasmine', longHair: true },
+    look: { model: 'w-formal', skin: SKIN[2], hair: HAIR[1], tint: { LimeGreen: '#FFBE0B', Red: '#C1121F' } },
     spot: { block: [2, 2], side: 'e', t: 0.7 },
     sample: true,
   },
@@ -151,7 +142,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', x: '#' },
     note: { text: 'Playtesting a gully-cricket game. Want to bowl?', emoji: '🏏' },
     archetype: 'developer',
-    look: { skin: SKIN[5], hair: HAIR[0], top: '#06D6A0', bottom: '#073B4C', outfit: 'pants', accessory: 'cap' },
+    look: { model: 'm-casual', skin: SKIN[5], hair: HAIR[0] },
     spot: { block: [1, 3], side: 'e', t: 0.5 },
     sample: true,
   },
@@ -163,7 +154,7 @@ export const PEOPLE: Person[] = [
     skills: ['Children’s books', 'Procreate', 'Lettering'],
     links: { portfolio: '#', x: '#' },
     archetype: 'creative',
-    look: { skin: SKIN[4], hair: HAIR[0], top: '#118AB2', bottom: '#073B4C', outfit: 'kurta', accessory: 'none', longHair: true },
+    look: { model: 'w-adventurer', skin: SKIN[4], hair: HAIR[0] },
     spot: { block: [6, 3], side: 'w', t: 0.5 },
     sample: true,
   },
@@ -176,7 +167,7 @@ export const PEOPLE: Person[] = [
     skills: ['Kubernetes', 'Terraform', 'On-call calm'],
     links: { linkedin: '#' },
     archetype: 'developer',
-    look: { skin: SKIN[1], hair: HAIR[2], top: '#264653', bottom: '#2B2D42', outfit: 'pants', accessory: 'lanyard' },
+    look: { model: 'm-suit', skin: SKIN[1], hair: HAIR[2] },
     spot: { block: [5, 6], side: 'n', t: 0.5 },
     sample: true,
   },
@@ -190,7 +181,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#' },
     note: { text: 'Sketching the mandapam today. Old granite keeps the courtyard cool.', emoji: '✏️' },
     archetype: 'creative',
-    look: { skin: SKIN[2], hair: HAIR[0], top: '#2A9D8F', bottom: '#2A9D8F', outfit: 'saree', accessory: 'glasses', longHair: true },
+    look: { model: 'w-casual', skin: SKIN[2], hair: HAIR[0], tint: { Orange: '#2A9D8F', White: '#F1E3C8' } },
     spot: { at: [33, -30], facing: -Math.PI / 2 },
     sample: true,
   },
@@ -203,17 +194,10 @@ export const PEOPLE: Person[] = [
     skills: ['Kotlin', 'Flutter', 'Maps'],
     links: { portfolio: '#', linkedin: '#', x: '#' },
     archetype: 'developer',
-    look: { skin: SKIN[3], hair: HAIR[3], top: '#EF476F', bottom: '#2B2D42', outfit: 'pants', accessory: 'headphones' },
+    look: { model: 'm-adventurer', skin: SKIN[3], hair: HAIR[3] },
     spot: { block: [6, 1], side: 'e', t: 0.5 },
     sample: true,
   },
 ];
 
-export const PLAYER_LOOK: Appearance = {
-  skin: SKIN[2],
-  hair: HAIR[0],
-  top: '#F5A524',
-  bottom: '#0F1E33',
-  outfit: 'pants',
-  accessory: 'cap',
-};
+export const PLAYER_LOOK: HumanLook = { model: 'm-hoodie', skin: SKIN[2], hair: HAIR[0], tint: { Purple: '#F5A524' } };

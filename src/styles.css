@@ -170,6 +170,10 @@ kbd {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+.loader.error {
+  width: min(560px, 90vw);
+  background: #7a1c1c;
+}
 .loader-fill {
   position: absolute;
   inset: 0 auto 0 0;

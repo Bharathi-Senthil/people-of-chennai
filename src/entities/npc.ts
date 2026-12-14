@@ -2,27 +2,28 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { Person } from '../data/people';
 import { spotPosition } from '../world/spots';
-import { Character } from './character';
+import type { Human } from './humans';
 
 /** A person standing in the city: body, name tag and an invisible click target. */
 export class Npc {
-  readonly character: Character;
   readonly hit: THREE.Mesh;
   readonly label: CSS2DObject;
   readonly position: THREE.Vector3;
   readonly baseFacing: number;
   private tagEl: HTMLDivElement;
 
-  constructor(readonly person: Person) {
-    this.character = new Character(person.look);
+  constructor(
+    readonly person: Person,
+    readonly character: Human,
+  ) {
     const spot = spotPosition(person.spot);
     this.position = this.character.root.position.set(spot.x, 0.25, spot.z);
     this.baseFacing = spot.facing;
     this.character.root.rotation.y = spot.facing;
     this.character.root.userData.npc = this;
 
-    this.hit = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 2.2, 8), new THREE.MeshBasicMaterial({ visible: false }));
-    this.hit.position.y = 1.1;
+    this.hit = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 2, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    this.hit.position.y = 1;
     this.hit.userData.npc = this;
     this.character.root.add(this.hit);
 
@@ -34,8 +35,12 @@ export class Npc {
       <span class="tag-role"></span>`;
     this.tagEl.querySelector('.tag-name')!.textContent = person.name;
     this.tagEl.querySelector('.tag-role')!.textContent = person.company ? `${person.role} · ${person.company}` : person.role;
-    this.label = new CSS2DObject(this.tagEl);
-    this.label.position.set(0, 2.55, 0);
+    // CSS2DRenderer rewrites the anchor's transform every frame, so the tag's own
+    // scale/opacity effects live on an inner element (otherwise they fight and flicker).
+    const anchor = document.createElement('div');
+    anchor.append(this.tagEl);
+    this.label = new CSS2DObject(anchor);
+    this.label.position.set(0, 2.15, 0);
     this.character.root.add(this.label);
   }
 

@@ -3,8 +3,10 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { COLORS, SEED, blockBounds, roadCenter } from './config';
 import { FollowCamera, Input } from './core/controls';
 import { isSoftwareRenderer } from './core/gpu';
-import { PEOPLE, type Person } from './data/people';
+import { PEOPLE, PLAYER_LOOK, type Person } from './data/people';
+import { HumanLibrary } from './entities/humans';
 import { Npc } from './entities/npc';
+import { Pedestrians } from './entities/pedestrians';
 import { Player } from './entities/player';
 import { Cows, Traffic } from './entities/traffic';
 import { CityGenerator } from './world/city';
@@ -27,8 +29,8 @@ export class App {
   private renderer: THREE.WebGLRenderer;
   private labels = new CSS2DRenderer();
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 3000);
-  private clock = new THREE.Clock();
+  private camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 2500);
+  private timer = new THREE.Timer();
   private ui = new UI();
   private input: Input;
   private follow: FollowCamera;
@@ -43,6 +45,8 @@ export class App {
   private npcs: Npc[] = [];
   private traffic?: Traffic;
   private cows?: Cows;
+  private pedestrians?: Pedestrians;
+  private humans = new HumanLibrary();
   private sea?: Sea;
   private waters: THREE.Mesh[] = [];
   private nearest: Npc | null = null;
@@ -56,10 +60,16 @@ export class App {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     stage.append(this.renderer.domElement);
+    // Sharper facade textures at grazing angles (less window shimmer).
+    const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    for (const m of Object.values(this.materials)) {
+      const map = (m as THREE.MeshStandardMaterial).map;
+      if (map) map.anisotropy = aniso;
+    }
 
     this.labels.setSize(innerWidth, innerHeight);
     this.labels.domElement.className = 'labels';
@@ -80,7 +90,13 @@ export class App {
 
   async start() {
     const gate = isSoftwareRenderer(this.renderer) ? this.ui.showGpuWarning() : Promise.resolve();
-    await this.load();
+    try {
+      await this.load();
+    } catch (err) {
+      console.error(err);
+      this.ui.showError('Couldn’t load the city. Check your connection and reload.');
+      return;
+    }
     await gate;
     this.setMode('intro');
     await this.ui.waitForEnter();
@@ -94,8 +110,15 @@ export class App {
     reserved.push({ x: 11.4, z: -30, facing: 0 }, { x: SPAWN.x, z: SPAWN.z, facing: 0 });
     const city = new CityGenerator(SEED, this.materials, reserved);
     this.scene.add(city.group);
+    // Fetch the people models while the city is being generated.
+    let peopleProgress = 0;
+    const peopleReady = this.humans.preload(
+      [PLAYER_LOOK.model, ...PEOPLE.map((p) => p.look.model), ...Pedestrians.models],
+      (f) => (peopleProgress = f),
+    );
+    peopleReady.catch(() => {}); // surfaced when awaited below
 
-    const stages: Array<[string, () => void]> = [
+    const stages: Array<[string, () => void | Promise<void>]> = [
       ['Brewing the filter coffee…', () => this.lights.follow(INTRO_LOOK)],
       ['Laying the roads…', () => city.roads()],
       ['Painting the houses…', () => city.blocks()],
@@ -112,20 +135,27 @@ export class App {
         this.cows = new Cows(SEED + 2, this.materials, [[150, 18], [146, -95], [park.cx, park.cz], [roadCenter(3), 40]]);
         this.scene.add(this.traffic.group, this.cows.group);
       }],
-      ['Inviting the people…', () => {
+      ['Inviting the people…', async () => {
+        while (peopleProgress < 1) {
+          this.ui.setProgress((stages.length - 2 + peopleProgress) / stages.length, 'Inviting the people…');
+          if (await Promise.race([peopleReady.then(() => true), nextFrame().then(() => false)])) break;
+        }
+        await peopleReady;
         const { colliders, waters } = city.result();
         this.waters = waters;
-        this.player = new Player(SPAWN, colliders);
+        this.player = new Player(this.humans.create(PLAYER_LOOK), SPAWN, colliders);
         this.follow.colliders = colliders;
         this.scene.add(this.player.object);
         for (const p of PEOPLE) {
-          const npc = new Npc(p);
+          const npc = new Npc(p, this.humans.create(p.look));
           npc.setMet(this.met.has(p.id));
           colliders.addCentered(npc.position.x, npc.position.z, 0.6, 0.6, 2);
           this.npcs.push(npc);
           this.scene.add(npc.object);
         }
         this.ui.setMet(this.metCount(), PEOPLE.length);
+        this.pedestrians = new Pedestrians(this.humans, SEED + 3, [[3, 2]]);
+        this.scene.add(this.pedestrians.group);
       }],
       ['Lighting the streets…', () => this.renderer.compile(this.scene, this.camera)],
     ];
@@ -135,7 +165,7 @@ export class App {
       this.ui.setProgress(i / stages.length, text);
       await nextFrame();
       await nextFrame();
-      run();
+      await run();
     }
     this.ui.setProgress(1, 'Vanakkam!');
     await nextFrame();
@@ -157,12 +187,14 @@ export class App {
   }
 
   private frame() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.timer.update();
+    const dt = Math.min(this.timer.getDelta(), 0.05);
     this.t += dt;
 
     this.sea?.update(this.t);
     this.traffic?.update(dt);
     this.cows?.update(dt);
+    this.pedestrians?.update(dt, this.mode === 'play' ? this.player!.position : null, this.camera);
     for (const w of this.waters) w.position.y = 0.08 + Math.sin(this.t * 0.8) * 0.02;
 
     switch (this.mode) {

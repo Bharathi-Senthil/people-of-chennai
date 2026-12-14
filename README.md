@@ -27,9 +27,11 @@ everyone and can take you to them.
 
 ## How it's built
 
-Plain [Three.js](https://threejs.org) + TypeScript + Vite. No model files: the
-whole city is generated procedurally from a seed and merged into a handful of
-draw calls.
+Plain [Three.js](https://threejs.org) + TypeScript + Vite. The city is
+generated procedurally from a seed and merged into a handful of draw calls.
+People are rigged, animated low-poly humans (CC0, by Quaternius; see
+[CREDITS.md](CREDITS.md)) that idle, walk, run and wave, with clip speed matched
+to movement speed. Pedestrians stroll the sidewalks and the beach.
 
 ```
 src/
@@ -44,14 +46,24 @@ src/
     materials.ts           canvas textures: windows, glass, temple stripes, kerbs
     districts.ts           Mylapore / T. Nagar / OMR / Beach Road, ground height
     colliders.ts, spots.ts walkable-space rects; where people stand
-  entities/                procedural characters, player, NPCs, traffic, cows
+  entities/                humans (rigged GLB people), player, NPCs, pedestrians, traffic, cows
   data/people.ts           Person schema + sample profiles
   ui/ui.ts                 hero, loader, HUD, profile card, directory
 ```
 
+### People models
+
+`public/models/people/` holds one GLB per outfit (mesh + skin) and one shared
+animation GLB per body type (`m-anims.glb`, `w-anims.glb`), about 2.6 MB in all.
+To rebuild them, download the glTF "Individual Characters" from the Quaternius
+packs into `<dir>/m/` and `<dir>/w/`, then run
+`node scripts/build-characters.mjs <dir>`.
+
 ### Adding a person
 
-Append to `PEOPLE` in `src/data/people.ts`. `spot` is either a sidewalk spot
+Append to `PEOPLE` in `src/data/people.ts`. `look.model` picks an outfit
+(`m-casual`, `m-hoodie`, `m-suit`, `w-formal`, …) with optional `skin`, `hair`
+and per-material `tint`. `spot` is either a sidewalk spot
 `{ block: [bx, bz], side: 'n'|'s'|'e'|'w', t: 0..1 }` (blocks are a 7×7 grid,
 west→east, north→south) or an exact `{ at: [x, z], facing }`.
 

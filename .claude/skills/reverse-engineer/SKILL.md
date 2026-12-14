@@ -12,7 +12,9 @@ does, then build our own version. We copy patterns, never property.
 
 - **Never copy** the reference's code bundles, 3D models, textures, logos,
   illustrations, copy, fonts files or brand name into this repo. Record them as
-  observations only ("uses ~25 GLB vehicles, Draco-less, cache-busted `?v=`").
+  observations only ("uses ~25 GLB vehicles, Draco-less, cache-busted `?v=`"). When we need
+  assets of our own, use openly licensed ones (CC0 preferred), verify the licence at the
+  source, and record them in `CREDITS.md`.
 - **Never commit** reference screenshots or downloaded assets. They live in the
   scratchpad or `docs/reference/<host>/raw/` (git-ignored).
 - **Real people:** the reference may show real names and profiles. Do not copy

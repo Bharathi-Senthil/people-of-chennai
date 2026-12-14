@@ -12,13 +12,14 @@ const GRANITE_DARK = '#9E8E76';
 /** A wall segment of red-and-white temple stripes, from (x1,z1) to (x2,z2). Axis-aligned only. */
 function stripedWall(b: MeshBuilder, col: Colliders, x1: number, z1: number, x2: number, z2: number, h: number, t = 0.6) {
   const alongX = Math.abs(x2 - x1) > Math.abs(z2 - z1);
-  const len = alongX ? Math.abs(x2 - x1) : Math.abs(z2 - z1);
+  // E-W walls run through the corners; N-S walls stop at them. No overlapping faces.
+  const len = alongX ? Math.abs(x2 - x1) + t : Math.abs(z2 - z1) - t;
   const cx = (x1 + x2) / 2;
   const cz = (z1 + z2) / 2;
   const w = alongX ? len : t;
   const d = alongX ? t : len;
   b.add(tiledBoxAt(w, h, d, cx, 0, cz, 1.2, h), '#ffffff', 'stripes');
-  b.add(boxAt(w + 0.1, 0.18, d + 0.1, cx, h, cz), '#F4EFE6');
+  b.add(boxAt(w + 0.1, alongX ? 0.18 : 0.21, d + 0.1, cx, h, cz), '#F4EFE6');
   col.addCentered(cx, cz, w, d, h + 0.2);
 }
 
@@ -50,7 +51,7 @@ export function buildTemple(b: MeshBuilder, col: Colliders, rng: Rng) {
     b.add(boxAt(gd + 0.3, 0.5, pylon + 0.3, gx, 0, pz), GRANITE_DARK);
     col.addCentered(gx, pz, gd, pylon, 22);
   }
-  b.add(boxAt(gd, 1.2, gw, gx, baseH - 1.2, cz), GRANITE_DARK); // lintel over the gate
+  b.add(boxAt(gd - 0.06, 1.2, gap + 0.1, gx, baseH - 1.2, cz), GRANITE_DARK); // lintel over the gate
   b.add(boxAt(gd + 0.4, 0.35, gw + 0.4, gx, baseH, cz), '#E9DFC9');
 
   let y = baseH + 0.35;
@@ -61,7 +62,7 @@ export function buildTemple(b: MeshBuilder, col: Colliders, rng: Rng) {
     const th = 2.1;
     const color = COLORS.gopuram[i % COLORS.gopuram.length];
     b.add(boxAt(td, th, tw, gx, y, cz), color);
-    b.add(boxAt(td + 0.25, 0.22, tw + 0.25, gx, y + th - 0.22, cz), '#F6F1E4'); // cornice
+    b.add(boxAt(td + 0.25, 0.25, tw + 0.25, gx, y + th - 0.22, cz), '#F6F1E4'); // cornice, 3 cm proud
     // Rows of tiny sculptures on the west face.
     const n = Math.max(3, Math.floor(tw / 1.1));
     for (let k = 0; k < n; k++) {
@@ -143,10 +144,10 @@ export function buildTank(b: MeshBuilder, col: Colliders, water: THREE.Mesh[]) {
   const t = 0.6;
   const e = outer / 2;
   for (const [x, z, w, d] of [
-    [cx, cz - e, outer, t],
-    [cx, cz + e, outer, t],
-    [cx - e, cz, t, outer],
-    [cx + e, cz, t, outer],
+    [cx, cz - e, outer + t, t],
+    [cx, cz + e, outer + t, t],
+    [cx - e, cz, t, outer - t],
+    [cx + e, cz, t, outer - t],
   ] as const) {
     b.add(tiledBoxAt(w, ph, d, x, 0, z, 1.2, ph), '#ffffff', 'stripes');
   }

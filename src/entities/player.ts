@@ -1,23 +1,26 @@
 import * as THREE from 'three';
 import { BEACH_HALF_Z, CITY_MAX, CITY_MIN, WATERLINE_X } from '../config';
 import type { FollowCamera, Input } from '../core/controls';
-import { PLAYER_LOOK } from '../data/people';
 import type { Colliders } from '../world/colliders';
 import { groundHeight } from '../world/districts';
-import { Character } from './character';
+import type { Human } from './humans';
 
-const WALK = 4.2;
-const RUN = 9;
-const RADIUS = 0.4;
+/** m/s. The walk/run clips are sped up or slowed down to match, so feet don't slide. */
+const WALK = 2.2;
+const RUN = 5.2;
+const RADIUS = 0.35;
 
 export class Player {
-  readonly character = new Character(PLAYER_LOOK);
   readonly position: THREE.Vector3;
   private heading = Math.PI / 2;
   private walkTo: THREE.Vector3 | null = null;
   speed = 0;
 
-  constructor(spawn: THREE.Vector3, private colliders: Colliders) {
+  constructor(
+    readonly character: Human,
+    spawn: THREE.Vector3,
+    private colliders: Colliders,
+  ) {
     this.position = this.character.root.position.copy(spawn);
     this.character.root.rotation.y = this.heading;
   }
@@ -56,7 +59,7 @@ export class Player {
     }
 
     const target = move.lengthSq() ? (running ? RUN : WALK) : 0;
-    this.speed = THREE.MathUtils.damp(this.speed, target, 10, dt);
+    this.speed = THREE.MathUtils.damp(this.speed, target, 8, dt);
     if (move.lengthSq()) {
       const want = Math.atan2(move.x, move.z);
       this.heading += Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading)) * Math.min(1, dt * 12);

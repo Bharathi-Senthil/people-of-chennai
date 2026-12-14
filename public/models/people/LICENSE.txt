@@ -1,0 +1,9 @@
+Character models: "Ultimate Modular Men" and "Ultimate Modular Women" by Quaternius
+https://quaternius.com/packs/ultimatemodularcharacters.html
+https://quaternius.com/packs/ultimatemodularwomen.html
+
+License: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Converted for the web with scripts/build-characters.mjs (clips trimmed, UVs removed,
+meshopt-compressed). No other changes to the artwork.

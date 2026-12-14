@@ -46,16 +46,27 @@ export function createLights(scene: THREE.Scene) {
   s.right = s.top = 60;
   s.near = 1;
   s.far = 260;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.05;
   scene.add(sun, sun.target);
   /** Offset of the sun from whatever it is centred on: morning sun over the Bay of Bengal. */
   const offset = new THREE.Vector3(70, 95, 35);
+  // The shadow camera follows the player. Moving it by fractions of a shadow-map texel
+  // makes every shadow edge crawl ("shadow swimming"), so snap it to the texel grid
+  // in the light's own frame.
+  const texel = (s.right - s.left) / sun.shadow.mapSize.x;
+  const lightToWorld = new THREE.Matrix4().lookAt(offset, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+  const worldToLight = lightToWorld.clone().invert();
+  const snapped = new THREE.Vector3();
   return {
     sun,
     follow(target: THREE.Vector3) {
-      sun.position.copy(target).add(offset);
-      sun.target.position.copy(target);
+      snapped.copy(target).applyMatrix4(worldToLight);
+      snapped.x = Math.round(snapped.x / texel) * texel;
+      snapped.y = Math.round(snapped.y / texel) * texel;
+      snapped.applyMatrix4(lightToWorld);
+      sun.position.copy(snapped).add(offset);
+      sun.target.position.copy(snapped);
     },
   };
 }
@@ -85,6 +96,9 @@ export class Sea {
       new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.7, depthWrite: false }),
     );
     this.foam.position.set(WATERLINE_X - 5, 0.06, 0);
+    // Both are transparent: fix the draw order so they don't swap (and pop) as the camera moves.
+    sea.renderOrder = 1;
+    this.foam.renderOrder = 2;
     this.group.add(sea, this.foam);
   }
 

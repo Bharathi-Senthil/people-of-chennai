@@ -65,17 +65,18 @@ export class CityGenerator {
     const size = CITY_MAX - CITY_MIN;
     // Land beyond the city, stopping at the promenade so it never shows through the sea.
     const landW = 1400 + CITY_MAX + 5;
-    b.add(boxAt(landW, 0.1, 2400, CITY_MAX + 5 - landW / 2, -0.12, 0), '#CDBB98');
-    b.add(boxAt(size, 0.02, size, 0, -0.02, 0), COLORS.asphalt);
+    b.add(boxAt(landW, 0.1, 2400, CITY_MAX + 5 - landW / 2, -0.3, 0), '#CDBB98');
+    b.add(boxAt(size, 0.15, size, 0, -0.15, 0), COLORS.asphalt);
 
-    const inRoad = (v: number) => {
-      const local = (((v - CITY_MIN) % (ROAD + BLOCK)) + (ROAD + BLOCK)) % (ROAD + BLOCK);
-      return local < ROAD + 0.5;
+    // Keep dashes clear of junctions and their zebra crossings (which would share their plane).
+    const nearJunction = (v: number) => {
+      const local = (((v - CITY_MIN - ROAD / 2) % (ROAD + BLOCK)) + (ROAD + BLOCK)) % (ROAD + BLOCK);
+      return Math.min(local, ROAD + BLOCK - local) < ROAD / 2 + 3.2;
     };
     for (let i = 0; i <= GRID; i++) {
       const c = roadCenter(i);
       for (let s = CITY_MIN; s < CITY_MAX; s += 5) {
-        if (inRoad(s) || inRoad(s + 2)) continue;
+        if (nearJunction(s) || nearJunction(s + 2)) continue;
         b.add(boxAt(2, 0.02, 0.18, s + 1, 0, c), '#ECECE4');
         b.add(boxAt(0.18, 0.02, 2, c, 0, s + 1), '#ECECE4');
       }
@@ -209,12 +210,16 @@ export class CityGenerator {
   // ---------------------------------------------------------------------------
 
   private kerbs(bb: ReturnType<typeof blockBounds>) {
+    // Kerbs stand 2 cm proud of the sidewalk slab and the side kerbs stop short of the
+    // end kerbs: no two faces share a plane, so nothing z-fights (flickers).
     const t = 0.3;
     const h = 0.32;
-    this.b.add(tiledBoxAt(BLOCK, h, t, bb.cx, 0, bb.minZ + t / 2, 1, h), '#ffffff', 'kerb');
-    this.b.add(tiledBoxAt(BLOCK, h, t, bb.cx, 0, bb.maxZ - t / 2, 1, h), '#ffffff', 'kerb');
-    this.b.add(tiledBoxAt(t, h, BLOCK, bb.minX + t / 2, 0, bb.cz, 1, h), '#ffffff', 'kerb');
-    this.b.add(tiledBoxAt(t, h, BLOCK, bb.maxX - t / 2, 0, bb.cz, 1, h), '#ffffff', 'kerb');
+    const o = 0.02;
+    const len = BLOCK + 2 * o;
+    this.b.add(tiledBoxAt(len, h, t, bb.cx, 0, bb.minZ - o + t / 2, 1, h), '#ffffff', 'kerb');
+    this.b.add(tiledBoxAt(len, h, t, bb.cx, 0, bb.maxZ + o - t / 2, 1, h), '#ffffff', 'kerb');
+    this.b.add(tiledBoxAt(t, h, len - 2 * t, bb.minX - o + t / 2, 0, bb.cz, 1, h), '#ffffff', 'kerb');
+    this.b.add(tiledBoxAt(t, h, len - 2 * t, bb.maxX + o - t / 2, 0, bb.cz, 1, h), '#ffffff', 'kerb');
   }
 
   private buildingsOn(bx: number, bz: number, district: District) {
@@ -287,12 +292,12 @@ export class CityGenerator {
       const ph = 0.8;
       b.add(boxAt(w, ph, p, x, roofY, z - d / 2 + p / 2), color);
       b.add(boxAt(w, ph, p, x, roofY, z + d / 2 - p / 2), color);
-      b.add(boxAt(p, ph, d, x - w / 2 + p / 2, roofY, z), color);
-      b.add(boxAt(p, ph, d, x + w / 2 - p / 2, roofY, z), color);
+      b.add(boxAt(p, ph, d - 2 * p, x - w / 2 + p / 2, roofY, z), color);
+      b.add(boxAt(p, ph, d - 2 * p, x + w / 2 - p / 2, roofY, z), color);
       const tanks = rng.int(1, 2);
       for (let t = 0; t < tanks; t++) {
-        const tx = x + rng.range(-w / 3, w / 3);
-        const tz = z + rng.range(-d / 3, d / 3);
+        const tx = x + (tanks === 2 ? (t ? 1 : -1) * Math.min(w / 3, 1.2) : rng.range(-w / 4, w / 4));
+        const tz = z + rng.range(-d / 4, d / 4);
         b.add(cylAt(0.55, 0.6, 1.2, tx, roofY + 0.4, tz, 8), COLORS.tank);
         b.add(cylAt(0.2, 0.3, 0.15, tx, roofY + 1.6, tz, 8), COLORS.tank);
         b.add(boxAt(1.4, 0.4, 1.4, tx, roofY, tz), '#9A948A');
@@ -333,7 +338,7 @@ export class CityGenerator {
     const rng = this.rng;
     // Cross-shaped footpaths.
     this.b.add(boxAt(BLOCK - 1, 0.04, 2, bb.cx, 0.25, bb.cz), '#D8CBB0');
-    this.b.add(boxAt(2, 0.04, BLOCK - 1, bb.cx, 0.25, bb.cz), '#D8CBB0');
+    this.b.add(boxAt(2, 0.06, BLOCK - 1, bb.cx, 0.25, bb.cz), '#D8CBB0');
     for (const [qx, qz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const x = bb.cx + qx * 6.5 + rng.range(-1.5, 1.5);
       const z = bb.cz + qz * 6.5 + rng.range(-1.5, 1.5);
