@@ -1,0 +1,323 @@
+import * as THREE from 'three';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { COLORS, SEED, blockBounds, roadCenter } from './config';
+import { FollowCamera, Input } from './core/controls';
+import { isSoftwareRenderer } from './core/gpu';
+import { PEOPLE, type Person } from './data/people';
+import { Npc } from './entities/npc';
+import { Player } from './entities/player';
+import { Cows, Traffic } from './entities/traffic';
+import { CityGenerator } from './world/city';
+import { districtLabelAt } from './world/districts';
+import { Sea, createLights, createSky } from './world/environment';
+import { createMaterials } from './world/materials';
+import { spotPosition } from './world/spots';
+import { UI } from './ui/ui';
+
+type Mode = 'loading' | 'intro' | 'transition' | 'play';
+
+const SPAWN = new THREE.Vector3(roadCenter(4) - 1, 0, -36);
+const INTRO_LOOK = new THREE.Vector3(30, 4, -28);
+const MEET_RADIUS = 4.5;
+const MET_KEY = 'poc.met';
+
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+export class App {
+  private renderer: THREE.WebGLRenderer;
+  private labels = new CSS2DRenderer();
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 3000);
+  private clock = new THREE.Clock();
+  private ui = new UI();
+  private input: Input;
+  private follow: FollowCamera;
+  private materials = createMaterials();
+  private lights = createLights(this.scene);
+
+  private mode: Mode = 'loading';
+  private t = 0;
+  private transition = { t: 0, fromPos: new THREE.Vector3(), fromLook: new THREE.Vector3() };
+
+  private player?: Player;
+  private npcs: Npc[] = [];
+  private traffic?: Traffic;
+  private cows?: Cows;
+  private sea?: Sea;
+  private waters: THREE.Mesh[] = [];
+  private nearest: Npc | null = null;
+  private pendingMeet: Npc | null = null;
+  private talkingTo: Npc | null = null;
+  private met = new Set<string>(JSON.parse(localStorage.getItem(MET_KEY) ?? '[]'));
+  private raycaster = new THREE.Raycaster();
+
+  constructor(stage: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    stage.append(this.renderer.domElement);
+
+    this.labels.setSize(innerWidth, innerHeight);
+    this.labels.domElement.className = 'labels';
+    stage.append(this.labels.domElement);
+
+    this.scene.fog = new THREE.Fog(COLORS.fog, 70, 420);
+    this.scene.add(createSky());
+    this.follow = new FollowCamera(this.camera);
+    this.input = new Input(stage);
+    this.input.onClick = (ndc) => this.handleClick(ndc);
+    this.input.onKey = (code) => this.handleKey(code);
+    this.ui.onMetClick(() => this.openDirectory());
+
+    addEventListener('resize', () => this.resize());
+    this.renderer.setAnimationLoop(() => this.frame());
+    this.setMode('loading');
+  }
+
+  async start() {
+    const gate = isSoftwareRenderer(this.renderer) ? this.ui.showGpuWarning() : Promise.resolve();
+    await this.load();
+    await gate;
+    this.setMode('intro');
+    await this.ui.waitForEnter();
+    this.beginTransition();
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private async load() {
+    const reserved = PEOPLE.map((p) => spotPosition(p.spot));
+    reserved.push({ x: 11.4, z: -30, facing: 0 }, { x: SPAWN.x, z: SPAWN.z, facing: 0 });
+    const city = new CityGenerator(SEED, this.materials, reserved);
+    this.scene.add(city.group);
+
+    const stages: Array<[string, () => void]> = [
+      ['Brewing the filter coffee…', () => this.lights.follow(INTRO_LOOK)],
+      ['Laying the roads…', () => city.roads()],
+      ['Painting the houses…', () => city.blocks()],
+      ['Raising the gopuram…', () => city.landmarks()],
+      ['Planting coconut trees…', () => {
+        city.beach();
+        city.skyline();
+        this.sea = new Sea();
+        this.scene.add(this.sea.group);
+      }],
+      ['Calling the autos…', () => {
+        this.traffic = new Traffic(SEED + 1, this.materials);
+        const park = blockBounds(5, 4);
+        this.cows = new Cows(SEED + 2, this.materials, [[150, 18], [146, -95], [park.cx, park.cz], [roadCenter(3), 40]]);
+        this.scene.add(this.traffic.group, this.cows.group);
+      }],
+      ['Inviting the people…', () => {
+        const { colliders, waters } = city.result();
+        this.waters = waters;
+        this.player = new Player(SPAWN, colliders);
+        this.follow.colliders = colliders;
+        this.scene.add(this.player.object);
+        for (const p of PEOPLE) {
+          const npc = new Npc(p);
+          npc.setMet(this.met.has(p.id));
+          colliders.addCentered(npc.position.x, npc.position.z, 0.6, 0.6, 2);
+          this.npcs.push(npc);
+          this.scene.add(npc.object);
+        }
+        this.ui.setMet(this.metCount(), PEOPLE.length);
+      }],
+      ['Lighting the streets…', () => this.renderer.compile(this.scene, this.camera)],
+    ];
+
+    for (let i = 0; i < stages.length; i++) {
+      const [text, run] = stages[i];
+      this.ui.setProgress(i / stages.length, text);
+      await nextFrame();
+      await nextFrame();
+      run();
+    }
+    this.ui.setProgress(1, 'Vanakkam!');
+    await nextFrame();
+  }
+
+  private setMode(mode: Mode) {
+    this.mode = mode;
+    document.body.dataset.state = mode;
+  }
+
+  private beginTransition() {
+    this.transition.t = 0;
+    this.transition.fromPos.copy(this.camera.position);
+    this.transition.fromLook.copy(INTRO_LOOK);
+    this.follow.target.copy(this.player!.position).add(new THREE.Vector3(0, 1.5, 0));
+    this.follow.snap();
+    this.ui.enterPlay();
+    this.setMode('transition');
+  }
+
+  private frame() {
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.t += dt;
+
+    this.sea?.update(this.t);
+    this.traffic?.update(dt);
+    this.cows?.update(dt);
+    for (const w of this.waters) w.position.y = 0.08 + Math.sin(this.t * 0.8) * 0.02;
+
+    switch (this.mode) {
+      case 'loading':
+      case 'intro':
+        this.updateIntroCamera();
+        break;
+      case 'transition':
+        this.updateTransition(dt);
+        break;
+      case 'play':
+        this.updatePlay(dt);
+        break;
+    }
+    if (this.player) {
+      for (const npc of this.npcs) npc.update(dt, this.player.position, this.camera);
+      if (this.mode !== 'play') this.player.character.update(dt, 0);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    this.labels.render(this.scene, this.camera);
+  }
+
+  private updateIntroCamera() {
+    const a = -0.9 + this.t * 0.035;
+    const r = 70;
+    this.camera.position.set(INTRO_LOOK.x + Math.cos(a) * r, 30 + Math.sin(this.t * 0.2) * 2, INTRO_LOOK.z + Math.sin(a) * r);
+    this.camera.lookAt(INTRO_LOOK);
+  }
+
+  private updateTransition(dt: number) {
+    const tr = this.transition;
+    tr.t = Math.min(1, tr.t + dt / 2.2);
+    const e = tr.t < 0.5 ? 4 * tr.t ** 3 : 1 - (-2 * tr.t + 2) ** 3 / 2;
+    const toPos = this.follow.desired(new THREE.Vector3(), this.follow.target);
+    this.camera.position.lerpVectors(tr.fromPos, toPos, e);
+    this.camera.lookAt(new THREE.Vector3().lerpVectors(tr.fromLook, this.follow.target, e));
+    this.lights.follow(this.player!.position);
+    if (tr.t >= 1) {
+      this.follow.snap();
+      this.setMode('play');
+    }
+  }
+
+  private updatePlay(dt: number) {
+    const player = this.player!;
+    this.follow.applyInput(this.input.consumeDrag(), this.input.consumeWheel());
+    if (!this.ui.cardOpen) player.update(dt, this.input, this.follow);
+    else player.character.update(dt, 0);
+    this.follow.target.copy(player.position).add(new THREE.Vector3(0, 1.5, 0));
+    this.follow.update(dt);
+    this.lights.follow(player.position);
+
+    // Who's within saying-hi distance?
+    let best: Npc | null = null;
+    let bestD = MEET_RADIUS;
+    for (const npc of this.npcs) {
+      const d = npc.position.distanceTo(player.position);
+      if (d < bestD) {
+        best = npc;
+        bestD = d;
+      }
+    }
+    this.nearest = best;
+    this.ui.showPrompt(best ? best.person.name : null);
+    if (this.pendingMeet && this.pendingMeet.position.distanceTo(player.position) < 2.8) {
+      this.meet(this.pendingMeet);
+      this.pendingMeet = null;
+      player.setWalkTarget(null);
+    }
+    // Walk away and the card closes.
+    if (this.talkingTo && this.talkingTo.position.distanceTo(player.position) > MEET_RADIUS + 2) this.ui.closeCard();
+
+    this.ui.setDistrict(districtLabelAt(player.position.x, player.position.z));
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private handleKey(code: string) {
+    if (this.mode !== 'play') return;
+    if (code === 'KeyE' && this.nearest && !this.ui.cardOpen) this.meet(this.nearest);
+    else if (code === 'Escape') this.ui.closeCard();
+  }
+
+  private handleClick(ndc: THREE.Vector2) {
+    if (this.mode !== 'play' || !this.player) return;
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.npcs.map((n) => n.hit), false);
+    if (hits.length) {
+      const npc = hits[0].object.userData.npc as Npc;
+      if (npc.position.distanceTo(this.player.position) < MEET_RADIUS) this.meet(npc);
+      else {
+        this.pendingMeet = npc;
+        this.player.setWalkTarget(npc.position);
+      }
+      return;
+    }
+    const ground = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), ground)) {
+      this.pendingMeet = null;
+      this.ui.closeCard();
+      this.player.setWalkTarget(ground);
+    }
+  }
+
+  private meet(npc: Npc) {
+    const p = npc.person;
+    this.talkingTo = npc;
+    this.ui.openCard(
+      p,
+      districtLabelAt(npc.position.x, npc.position.z),
+      this.met.has(p.id),
+      () => {
+        npc.character.wave();
+        this.player?.character.wave();
+        this.met.add(p.id);
+        localStorage.setItem(MET_KEY, JSON.stringify([...this.met]));
+        npc.setMet(true);
+        this.ui.setMet(this.metCount(), PEOPLE.length);
+      },
+      () => (this.talkingTo = null),
+    );
+  }
+
+  private openDirectory() {
+    if (this.mode !== 'play') return;
+    this.ui.toggleDirectory(
+      this.npcs.map((n) => ({ person: n.person, area: districtLabelAt(n.position.x, n.position.z), met: this.met.has(n.person.id) })),
+      (person) => this.goTo(person),
+    );
+  }
+
+  /** Drop the player a couple of steps in front of someone, facing them. */
+  private goTo(person: Person) {
+    const npc = this.npcs.find((n) => n.person.id === person.id);
+    if (!npc || !this.player) return;
+    const f = npc.baseFacing;
+    const x = npc.position.x + Math.sin(f) * 2.4;
+    const z = npc.position.z + Math.cos(f) * 2.4;
+    const heading = f + Math.PI;
+    this.player.teleport(x, z, heading);
+    this.follow.yaw = heading + Math.PI;
+    this.follow.target.copy(this.player.position).add(new THREE.Vector3(0, 1.5, 0));
+    this.follow.snap();
+    this.meet(npc);
+  }
+
+  private metCount() {
+    return PEOPLE.filter((p) => this.met.has(p.id)).length;
+  }
+
+  private resize() {
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.labels.setSize(innerWidth, innerHeight);
+  }
+}

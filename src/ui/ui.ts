@@ -1,0 +1,165 @@
+import type { Person } from '../data/people';
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
+
+/** Only let through links that are safe to put in an href. */
+function safeHref(url: string | undefined) {
+  if (!url) return null;
+  if (url === '#') return url;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** All DOM chrome: hero + loader, HUD, profile card, directory. No 3D in here. */
+export class UI {
+  private hero = $('#hero');
+  private loader = $('#loader');
+  private hud = $('#hud');
+  private card = $('#card');
+  private directory = $('#directory');
+  private prompt = $('#prompt');
+  private hintTimer = 0;
+
+  constructor() {
+    $('#about-btn').addEventListener('click', () => ($('#about') as HTMLDialogElement).showModal());
+    $('.close', this.card).addEventListener('click', () => this.closeCard());
+    $('.close', this.directory).addEventListener('click', () => (this.directory.hidden = true));
+  }
+
+  setProgress(fraction: number, text: string) {
+    const pct = Math.round(fraction * 100);
+    $('.loader-fill', this.loader).style.width = `${pct}%`;
+    $('.loader-text', this.loader).textContent = text;
+    $('.loader-pct', this.loader).textContent = `${pct}%`;
+    this.loader.setAttribute('aria-valuenow', String(pct));
+  }
+
+  /** Software rendering detected: explain, and let them in anyway. */
+  showGpuWarning(): Promise<void> {
+    const box = $('#gpu-warning');
+    box.hidden = false;
+    this.loader.hidden = true;
+    return new Promise((resolve) =>
+      $('#enter-anyway').addEventListener('click', () => {
+        box.hidden = true;
+        this.loader.hidden = false;
+        resolve();
+      }, { once: true }),
+    );
+  }
+
+  waitForEnter(): Promise<void> {
+    this.loader.hidden = true;
+    const btn = $('#enter');
+    btn.hidden = false;
+    btn.focus();
+    return new Promise((resolve) => btn.addEventListener('click', () => resolve(), { once: true }));
+  }
+
+  enterPlay() {
+    this.hero.classList.add('gone');
+    setTimeout(() => (this.hero.hidden = true), 700);
+    this.hud.hidden = false;
+    clearTimeout(this.hintTimer);
+    this.hintTimer = window.setTimeout(() => $('#hint').classList.add('faded'), 12000);
+  }
+
+  setDistrict(name: string) {
+    const el = $('#district');
+    if (el.textContent !== name) el.textContent = name;
+  }
+
+  setMet(count: number, total: number) {
+    $('#met').innerHTML = `Met <b>${count}</b> / ${total}`;
+  }
+
+  onMetClick(fn: () => void) {
+    $('#met').addEventListener('click', fn);
+  }
+
+  showPrompt(name: string | null) {
+    this.prompt.hidden = !name || !this.card.hidden;
+    if (name) $('b', this.prompt).textContent = name;
+  }
+
+  get cardOpen() {
+    return !this.card.hidden;
+  }
+
+  private onClose?: () => void;
+
+  openCard(p: Person, area: string, met: boolean, onSayHi: () => void, onClose: () => void) {
+    this.directory.hidden = true;
+    this.onClose?.();
+    this.onClose = onClose;
+    const c = this.card;
+    const badges = $('.card-badges', c);
+    badges.replaceChildren();
+    if (p.openToWork) badges.append(Object.assign(document.createElement('span'), { className: 'badge', textContent: 'Open to work' }));
+    if (p.sample) badges.append(Object.assign(document.createElement('span'), { className: 'badge sample', textContent: 'Sample profile' }));
+    $('.card-name', c).textContent = p.name;
+    $('.card-role', c).textContent = p.company ? `${p.role} · ${p.company}` : p.role;
+    $('.card-where', c).textContent = `📍 ${area}`;
+    $('.card-prev', c).textContent = p.previously ? `Previously: ${p.previously}` : '';
+    $('.card-note', c).textContent = p.note ? `${p.note.emoji} ${p.note.text}` : '';
+    const skills = $('.card-skills', c);
+    skills.replaceChildren(...p.skills.map((s) => Object.assign(document.createElement('li'), { textContent: s })));
+    const links = $('.card-links', c);
+    links.replaceChildren();
+    for (const [key, label] of [['portfolio', 'Portfolio'], ['linkedin', 'LinkedIn'], ['x', 'X']] as const) {
+      const href = safeHref(p.links[key]);
+      if (!href) continue;
+      const a = Object.assign(document.createElement('a'), { href, textContent: `${label} ↗`, target: '_blank', rel: 'noopener noreferrer' });
+      links.append(a);
+    }
+    const hi = $('#say-hi', c) as HTMLButtonElement;
+    hi.textContent = met ? 'Vanakkam again 👋' : 'Say vanakkam 👋';
+    hi.onclick = () => {
+      onSayHi();
+      hi.textContent = 'Vanakkam! 🙏';
+    };
+    c.hidden = false;
+    this.prompt.hidden = true;
+  }
+
+  closeCard() {
+    if (this.card.hidden) return;
+    this.card.hidden = true;
+    const cb = this.onClose;
+    this.onClose = undefined;
+    cb?.();
+  }
+
+  toggleDirectory(people: Array<{ person: Person; area: string; met: boolean }>, onGo: (p: Person) => void) {
+    if (!this.directory.hidden) {
+      this.directory.hidden = true;
+      return;
+    }
+    this.closeCard();
+    const ul = $('ul', this.directory);
+    ul.replaceChildren(
+      ...people.map(({ person, area, met }) => {
+        const li = document.createElement('li');
+        const who = document.createElement('div');
+        who.className = 'who';
+        const b = document.createElement('b');
+        b.textContent = `${person.name}${met ? ' ✓' : ''}`;
+        const s = document.createElement('span');
+        s.textContent = `${person.role} · ${area}${person.openToWork ? ' · open to work' : ''}`;
+        who.append(b, s);
+        const go = Object.assign(document.createElement('button'), { type: 'button', className: 'btn go', textContent: 'Go ▸' });
+        go.addEventListener('click', () => {
+          this.directory.hidden = true;
+          onGo(person);
+        });
+        li.append(who, go);
+        return li;
+      }),
+    );
+    this.directory.hidden = false;
+  }
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>People of Chennai: walk the city, meet the people building it</title>
+    <meta name="description" content="A stylised 3D Chennai you can walk through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
+    <meta name="theme-color" content="#0F1E33" />
+    <meta property="og:title" content="People of Chennai" />
+    <meta property="og:description" content="Walk a stylised 3D Chennai and meet the people building it." />
+    <meta property="og:locale" content="en_IN" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="stage"></div>
+
+    <nav class="pill">
+      <button type="button" id="about-btn">About</button>
+    </nav>
+
+    <section id="hero">
+      <p class="eyebrow">People of</p>
+      <h1>Chennai</h1>
+      <p class="tagline">Walk the city. Meet the people building it.</p>
+
+      <div id="gpu-warning" class="panel" hidden>
+        <h2>Graphics acceleration is off</h2>
+        <p>Your browser is drawing without the graphics card, so the city will crawl. Turn on hardware acceleration in your browser settings and restart it.</p>
+        <p class="muted">Chrome: Settings → System → Use graphics acceleration when available</p>
+        <div class="row">
+          <button type="button" class="btn" id="enter-anyway">Enter anyway ▸</button>
+          <button type="button" class="btn ghost" onclick="location.reload()">Reload</button>
+        </div>
+      </div>
+
+      <div id="loader" class="loader" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span class="loader-fill"></span>
+        <span class="loader-text">Brewing the filter coffee…</span>
+        <span class="loader-pct">0%</span>
+      </div>
+      <button type="button" class="btn big" id="enter" hidden>Enter the city ▸</button>
+    </section>
+
+    <div id="hud" hidden>
+      <div class="chip" id="district">Mylapore</div>
+      <button type="button" class="chip chip-btn" id="met">Met <b>0</b> / 0</button>
+      <div id="prompt" hidden><kbd>E</kbd> Say vanakkam to <b></b></div>
+      <div id="hint">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
+        <span><kbd>Shift</kbd> run</span>
+        <span>Drag to look</span>
+        <span>Click to walk or meet</span>
+      </div>
+    </div>
+
+    <aside id="card" class="panel" hidden aria-live="polite">
+      <button type="button" class="close" aria-label="Close">×</button>
+      <div class="card-badges"></div>
+      <h2 class="card-name"></h2>
+      <p class="card-role"></p>
+      <p class="card-where"></p>
+      <p class="card-prev"></p>
+      <blockquote class="card-note"></blockquote>
+      <ul class="card-skills"></ul>
+      <div class="card-links"></div>
+      <button type="button" class="btn" id="say-hi">Say vanakkam 👋</button>
+    </aside>
+
+    <aside id="directory" class="panel" hidden>
+      <button type="button" class="close" aria-label="Close">×</button>
+      <h2>People in the city</h2>
+      <ul></ul>
+    </aside>
+
+    <dialog id="about" class="panel">
+      <h2>About</h2>
+      <p>People of Chennai is a small, walkable, low-poly Chennai. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
+      <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
+      <form method="dialog"><button class="btn">Back to the city</button></form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
