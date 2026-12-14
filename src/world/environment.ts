@@ -35,12 +35,12 @@ export function createSky(): THREE.Mesh {
   return sky;
 }
 
-export function createLights(scene: THREE.Scene) {
+export function createLights(scene: THREE.Scene, mapSize = 2048) {
   const hemi = new THREE.HemisphereLight('#DCEBFF', '#D9B98A', 2.6);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight('#FFF0D4', 2.6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(mapSize, mapSize);
   const s = sun.shadow.camera;
   s.left = s.bottom = -60;
   s.right = s.top = 60;

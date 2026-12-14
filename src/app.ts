@@ -12,8 +12,9 @@ import { Cows, Traffic } from './entities/traffic';
 import { CityGenerator } from './world/city';
 import { districtLabelAt } from './world/districts';
 import { Sea, createLights, createSky } from './world/environment';
-import { createMaterials } from './world/materials';
+import { addReflections, createMaterials, windTime } from './world/materials';
 import { spotPosition } from './world/spots';
+import { Joystick } from './ui/joystick';
 import { UI } from './ui/ui';
 
 type Mode = 'loading' | 'intro' | 'transition' | 'play';
@@ -23,19 +24,25 @@ const INTRO_LOOK = new THREE.Vector3(30, 4, -28);
 const MEET_RADIUS = 4.5;
 const MET_KEY = 'poc.met';
 
+/** Phones and tablets: show the thumb-stick and spend less on pixels and shadows. */
+const COARSE = matchMedia('(pointer: coarse)').matches;
+
+/** Portrait phones get a taller view so the street ahead isn't cropped away. */
+const fovFor = (aspect: number) => (aspect < 1 ? 50 + Math.min(14, (1 - aspect) * 25) : 50);
+
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 export class App {
   private renderer: THREE.WebGLRenderer;
   private labels = new CSS2DRenderer();
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 2500);
+  private camera = new THREE.PerspectiveCamera(fovFor(innerWidth / innerHeight), innerWidth / innerHeight, 0.5, 2500);
   private timer = new THREE.Timer();
   private ui = new UI();
   private input: Input;
   private follow: FollowCamera;
   private materials = createMaterials();
-  private lights = createLights(this.scene);
+  private lights = createLights(this.scene, COARSE ? 1024 : 2048);
 
   private mode: Mode = 'loading';
   private t = 0;
@@ -57,7 +64,7 @@ export class App {
 
   constructor(stage: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, COARSE ? 1.5 : 2));
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -77,11 +84,20 @@ export class App {
 
     this.scene.fog = new THREE.Fog(COLORS.fog, 70, 420);
     this.scene.add(createSky());
+    addReflections(this.materials, this.renderer, createSky());
     this.follow = new FollowCamera(this.camera);
     this.input = new Input(stage);
     this.input.onClick = (ndc) => this.handleClick(ndc);
     this.input.onKey = (code) => this.handleKey(code);
     this.ui.onMetClick(() => this.openDirectory());
+    this.ui.onPromptClick(() => this.nearest && !this.ui.cardOpen && this.meet(this.nearest));
+    new Joystick(document.getElementById('stick-zone')!, this.input.stick);
+    // Touch UI (stick, touch hints) for touch screens, and for anyone who touches the screen.
+    if (COARSE) document.body.classList.add('touch');
+    addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') document.body.classList.add('touch');
+      else if (e.pointerType === 'mouse') document.body.classList.remove('touch');
+    }, { capture: true });
 
     addEventListener('resize', () => this.resize());
     this.renderer.setAnimationLoop(() => this.frame());
@@ -191,6 +207,7 @@ export class App {
     const dt = Math.min(this.timer.getDelta(), 0.05);
     this.t += dt;
 
+    windTime.value = this.t;
     this.sea?.update(this.t);
     this.traffic?.update(dt);
     this.cows?.update(dt);
@@ -241,7 +258,7 @@ export class App {
 
   private updatePlay(dt: number) {
     const player = this.player!;
-    this.follow.applyInput(this.input.consumeDrag(), this.input.consumeWheel());
+    this.follow.applyInput(this.input.consumeDrag(), this.input.consumeZoom());
     if (!this.ui.cardOpen) player.update(dt, this.input, this.follow);
     else player.character.update(dt, 0);
     this.follow.target.copy(player.position).add(new THREE.Vector3(0, 1.5, 0));
@@ -342,12 +359,19 @@ export class App {
     this.meet(npc);
   }
 
+  /** Read-only state for automated checks. */
+  snapshot() {
+    const p = this.player;
+    return { mode: this.mode, x: p?.position.x ?? 0, z: p?.position.z ?? 0, speed: p?.speed ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+  }
+
   private metCount() {
     return PEOPLE.filter((p) => this.met.has(p.id)).length;
   }
 
   private resize() {
     this.camera.aspect = innerWidth / innerHeight;
+    this.camera.fov = fovFor(this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(innerWidth, innerHeight);
     this.labels.setSize(innerWidth, innerHeight);

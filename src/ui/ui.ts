@@ -72,7 +72,10 @@ export class UI {
     setTimeout(() => (this.hero.hidden = true), 700);
     this.hud.hidden = false;
     clearTimeout(this.hintTimer);
-    this.hintTimer = window.setTimeout(() => $('#hint').classList.add('faded'), 12000);
+    this.hintTimer = window.setTimeout(() => {
+      $('#hint').classList.add('faded');
+      $('#hint-touch').classList.add('faded');
+    }, 12000);
   }
 
   setDistrict(name: string) {
@@ -86,6 +89,11 @@ export class UI {
 
   onMetClick(fn: () => void) {
     $('#met').addEventListener('click', fn);
+  }
+
+  /** The "Say vanakkam" prompt doubles as a button (the touch equivalent of E). */
+  onPromptClick(fn: () => void) {
+    this.prompt.addEventListener('click', fn);
   }
 
   showPrompt(name: string | null) {

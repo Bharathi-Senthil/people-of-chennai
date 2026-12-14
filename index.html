@@ -44,12 +44,20 @@
     <div id="hud" hidden>
       <div class="chip" id="district">Mylapore</div>
       <button type="button" class="chip chip-btn" id="met">Met <b>0</b> / 0</button>
-      <div id="prompt" hidden><kbd>E</kbd> Say vanakkam to <b></b></div>
-      <div id="hint">
+      <button type="button" id="prompt" hidden><kbd>E</kbd> Say vanakkam to <b></b></button>
+      <div id="hint" class="hint-keys">
         <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
         <span><kbd>Shift</kbd> run</span>
         <span>Drag to look</span>
         <span>Click to walk or meet</span>
+      </div>
+      <div id="hint-touch" class="hint-touch">
+        <span>Left thumb: walk · push to the rim to run</span>
+        <span>Drag to look · pinch to zoom</span>
+        <span>Tap someone to meet them</span>
+      </div>
+      <div id="stick-zone" aria-hidden="true">
+        <div class="stick-base"><span class="stick-knob"></span><span class="stick-label">Run</span></div>
       </div>
     </div>
 

@@ -3,9 +3,11 @@ import { BEACH_HALF_Z, CITY_MAX, CITY_MIN, WATERLINE_X } from '../config';
 import type { FollowCamera, Input } from '../core/controls';
 import type { Colliders } from '../world/colliders';
 import { groundHeight } from '../world/districts';
+import { RUN_AT } from '../ui/joystick';
 import type { Human } from './humans';
 
 /** m/s. The walk/run clips are sped up or slowed down to match, so feet don't slide. */
+const STROLL = 0.9;
 const WALK = 2.2;
 const RUN = 5.2;
 const RADIUS = 0.35;
@@ -43,13 +45,22 @@ export class Player {
   update(dt: number, input: Input, cam: FollowCamera) {
     const f = input.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']);
     const r = input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']);
-    const running = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight');
+    let running = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight');
+    const stick = Math.hypot(input.stick.x, input.stick.y);
     const move = new THREE.Vector3();
+    let pace = 1;
 
     if (f || r) {
       this.walkTo = null;
       const { forward, right } = cam.basis();
       move.addScaledVector(forward, f).addScaledVector(right, r).normalize();
+    } else if (stick > 0) {
+      // Thumb-stick: how far it's pushed sets the pace; the rim breaks into a run.
+      this.walkTo = null;
+      const { forward, right } = cam.basis();
+      move.addScaledVector(forward, input.stick.y).addScaledVector(right, input.stick.x).normalize();
+      running = stick >= RUN_AT;
+      pace = running ? 1 : stick / RUN_AT;
     } else if (this.walkTo) {
       move.subVectors(this.walkTo, this.position).setY(0);
       if (move.length() < 0.4) {
@@ -58,7 +69,7 @@ export class Player {
       } else move.normalize();
     }
 
-    const target = move.lengthSq() ? (running ? RUN : WALK) : 0;
+    const target = !move.lengthSq() ? 0 : running ? RUN : STROLL + (WALK - STROLL) * pace;
     this.speed = THREE.MathUtils.damp(this.speed, target, 8, dt);
     if (move.lengthSq()) {
       const want = Math.atan2(move.x, move.z);

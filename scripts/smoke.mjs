@@ -50,7 +50,7 @@ try {
   await page.screenshot({ path: join(out, '01-intro.png') });
 
   await page.locator('#enter').click();
-  await page.waitForFunction(() => document.body.dataset.state === 'play', null, { timeout: 15_000 });
+  await page.waitForFunction(() => document.body.dataset.state === 'play', null, { timeout: 90_000 });
   check(true, 'entered play mode');
   await sleep(800);
   await page.screenshot({ path: join(out, '02-play.png') });
@@ -76,6 +76,79 @@ try {
 
   await page.keyboard.press('Escape');
   check(await page.locator('#card').isHidden(), 'Escape closes the card');
+
+  await page.close();
+
+  // ---- Phone: thumb-stick walk and run, drag to look, pinch to zoom, tap the prompt.
+  const { devices } = require('playwright');
+  const phone = await browser.newContext({ ...devices['Pixel 7'] });
+  const mob = await phone.newPage();
+  mob.on('pageerror', (e) => errors.push(`mobile pageerror: ${e.message}`));
+  mob.on('console', (m) => m.type() === 'error' && errors.push(`mobile console: ${m.text()}`));
+  await mob.goto(`http://localhost:${PORT}/`);
+  const anyway2 = mob.locator('#enter-anyway');
+  if (await anyway2.isVisible({ timeout: 3000 }).catch(() => false)) await anyway2.tap();
+  await mob.locator('#enter').waitFor({ state: 'visible', timeout: 90_000 });
+  await mob.locator('#enter').tap();
+  await mob.waitForFunction(() => document.body.dataset.state === 'play', null, { timeout: 90_000 });
+  await sleep(600);
+  check(await mob.locator('#stick-zone').isVisible(), 'phone: thumb-stick shown');
+  const cdp = await phone.newCDPSession(mob);
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const state = () => mob.evaluate(() => window.__poc());
+  const vp = mob.viewportSize();
+  const sx = 90;
+  const sy = vp.height - 90;
+
+  // Gentle push: walk.
+  let s0 = await state();
+  await touch('touchStart', [[sx, sy]]);
+  for (let i = 1; i <= 5; i++) await touch('touchMove', [[sx, sy - i * 6]]);
+  await sleep(1200);
+  let s1 = await state();
+  check(s1.speed > 0.5 && s1.speed < 3, `phone: half-pushed stick walks (${s1.speed.toFixed(2)} m/s)`);
+  // To the rim: run.
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [[sx, sy - 30 - i * 12]]);
+  await sleep(1200);
+  s1 = await state();
+  check(s1.speed > 4, `phone: stick at the rim runs (${s1.speed.toFixed(2)} m/s)`);
+  await mob.screenshot({ path: join(out, '05-phone-run.png') });
+  await touch('touchEnd', []);
+  // Software rendering runs at a few fps (dt is capped), so give the slow-down real time.
+  await mob.waitForFunction(() => window.__poc().speed < 0.6, null, { timeout: 8000 }).catch(() => {});
+  let s2 = await state();
+  check(s2.speed < 0.6 && Math.hypot(s2.x - s0.x, s2.z - s0.z) > 3, `phone: released stick stops (${s2.speed.toFixed(2)} m/s), moved ${Math.hypot(s2.x - s0.x, s2.z - s0.z).toFixed(1)} m`);
+
+  // One-finger drag on the right half: look around.
+  s0 = await state();
+  const lx = vp.width * 0.7;
+  const ly = vp.height * 0.4;
+  await touch('touchStart', [[lx, ly]]);
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [[lx - i * 15, ly]]);
+  await touch('touchEnd', []);
+  await sleep(200);
+  s1 = await state();
+  check(Math.abs(s1.yaw - s0.yaw) > 0.2, `phone: drag turns the camera (${(s1.yaw - s0.yaw).toFixed(2)} rad)`);
+
+  // Pinch out: zoom in.
+  await touch('touchStart', [[lx - 30, ly], [lx + 30, ly]]);
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [[lx - 30 - i * 12, ly], [lx + 30 + i * 12, ly]]);
+  await touch('touchEnd', []);
+  await sleep(200);
+  s2 = await state();
+  check(s2.distance < s1.distance * 0.8, `phone: pinch zooms (${s1.distance.toFixed(1)} → ${s2.distance.toFixed(1)} m)`);
+
+  // Walk up to someone via the directory, close the card, then tap the prompt to meet again.
+  await mob.locator('#met').tap();
+  await mob.locator('#directory li .go').nth(1).tap();
+  await mob.locator('#card').waitFor({ state: 'visible', timeout: 5000 });
+  await mob.locator('#card .close').tap();
+  await mob.locator('#prompt').waitFor({ state: 'visible', timeout: 3000 });
+  await mob.locator('#prompt').tap();
+  check(await mob.locator('#card').isVisible(), 'phone: tapping the prompt opens the card');
+  await sleep(400);
+  await mob.screenshot({ path: join(out, '06-phone-card.png') });
+  await phone.close();
 
   check(errors.length === 0, `no page errors${errors.length ? `:\n    ${errors.join('\n    ')}` : ''}`);
   await browser.close();

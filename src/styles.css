@@ -293,17 +293,25 @@ kbd {
   bottom: 18vh;
   translate: -50% 0;
   padding: 0.6em 1.1em;
+  border: 0;
   background: var(--jasmine);
   color: var(--ink);
-  font-weight: 600;
+  font: 600 1rem var(--body);
   box-shadow: var(--shadow);
   transform: skewX(var(--skew));
+  cursor: pointer;
+  pointer-events: auto;
+}
+#prompt:active {
+  translate: calc(-50% + 2px) 2px;
+  box-shadow: 3px 3px 0 rgba(15, 30, 51, 0.85);
 }
 #prompt kbd {
   background: var(--ink);
   color: var(--jasmine);
 }
-#hint {
+#hint,
+#hint-touch {
   position: absolute;
   left: 50%;
   bottom: 22px;
@@ -316,8 +324,109 @@ kbd {
   white-space: nowrap;
   transition: opacity 1s ease;
 }
-#hint.faded {
+#hint.faded,
+#hint-touch.faded {
   opacity: 0;
+}
+
+/* ---------- Touch: thumb-stick ---------- */
+
+#hint-touch,
+#stick-zone {
+  display: none;
+}
+body.touch #hint {
+  display: none;
+}
+body.touch #hint-touch {
+  display: flex;
+  bottom: auto;
+  top: 108px;
+  flex-direction: column;
+  gap: 0.25rem;
+  text-align: center;
+  white-space: normal;
+  width: max-content;
+  max-width: 86vw;
+}
+body.touch #prompt kbd {
+  display: none;
+}
+body.touch #prompt::before {
+  content: 'Tap 👋 ';
+}
+body.touch #prompt {
+  bottom: calc(32px + env(safe-area-inset-bottom));
+  left: auto;
+  right: 16px;
+  translate: 0 0;
+  max-width: 48vw;
+  padding: 0.8em 1em;
+}
+body.touch #prompt:active {
+  translate: 2px 2px;
+}
+body.touch #stick-zone {
+  display: block;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: min(50vw, 320px);
+  height: min(48vh, 320px);
+  pointer-events: auto;
+  touch-action: none;
+}
+.stick-base {
+  --r: 58px;
+  position: absolute;
+  left: calc(28px + var(--r) + env(safe-area-inset-left));
+  top: calc(100% - 28px - var(--r) - env(safe-area-inset-bottom));
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(15, 30, 51, 0.25) 0 52%, rgba(15, 30, 51, 0.5) 53% 100%);
+  border: 2px solid rgba(255, 248, 236, 0.55);
+  opacity: 0.6;
+  transition: opacity 0.2s ease;
+}
+#stick-zone.active .stick-base {
+  opacity: 1;
+}
+.stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  background: var(--jasmine);
+  box-shadow: 0 3px 10px rgba(15, 30, 51, 0.45);
+}
+#stick-zone.active .stick-knob {
+  transition: none;
+}
+#stick-zone:not(.active) .stick-knob {
+  transition: transform 0.15s ease;
+}
+#stick-zone.run .stick-knob {
+  background: var(--marigold);
+}
+.stick-label {
+  position: absolute;
+  left: 50%;
+  top: -1.6em;
+  translate: -50% 0;
+  font: italic 800 0.85rem var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--marigold);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+#stick-zone.run .stick-label {
+  opacity: 1;
 }
 
 /* ---------- Profile card & directory ---------- */
@@ -482,7 +591,7 @@ kbd {
 }
 
 @media (max-width: 640px) {
-  #hint {
+  body:not(.touch) #hint {
     display: none;
   }
   #district {

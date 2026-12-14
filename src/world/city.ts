@@ -13,14 +13,13 @@ import {
   roadCenter,
 } from '../config';
 import { Rng } from '../core/rng';
-import { MeshBuilder, boxAt, cylAt, tiledBoxAt } from './builder';
+import { MeshBuilder, boxAt, cylAt, tiledBoxAt, worldUV } from './builder';
+import { buildGlassTower, buildHouse, type Face } from './buildings';
 import { Colliders } from './colliders';
 import { blockKind, districtOfBlock, type District } from './districts';
 import { buildKaapiStall, buildLighthouse, buildTank, buildTemple, makeSign } from './landmarks';
-import type { Materials } from './materials';
-import { addBench, addPalm, addShadeTree } from './nature';
-
-type Face = 'n' | 's' | 'e' | 'w';
+import { shopSignTexture, type Materials } from './materials';
+import { addBench, addPalm, addShadeTree, addShrub } from './nature';
 
 export interface CityResult {
   group: THREE.Group;
@@ -55,6 +54,10 @@ export class CityGenerator {
     this.group.add(g);
   }
 
+  private get ctx() {
+    return { b: this.b, rng: this.rng, colliders: this.colliders, reserved: (x: number, z: number) => this.isReserved(x, z, 1.2) };
+  }
+
   private isReserved(x: number, z: number, r = 2.5) {
     return this.reserved.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < r * r);
   }
@@ -66,7 +69,7 @@ export class CityGenerator {
     // Land beyond the city, stopping at the promenade so it never shows through the sea.
     const landW = 1400 + CITY_MAX + 5;
     b.add(boxAt(landW, 0.1, 2400, CITY_MAX + 5 - landW / 2, -0.3, 0), '#CDBB98');
-    b.add(boxAt(size, 0.15, size, 0, -0.15, 0), COLORS.asphalt);
+    b.add(worldUV(boxAt(size, 0.15, size, 0, -0.15, 0), 11), COLORS.asphalt, 'asphalt');
 
     // Keep dashes clear of junctions and their zebra crossings (which would share their plane).
     const nearJunction = (v: number) => {
@@ -104,20 +107,35 @@ export class CityGenerator {
 
   /** Every block: sidewalk, kerb, then buildings, park, temple or tank. */
   blocks() {
-    for (let bx = 0; bx < GRID; bx++) {
-      for (let bz = 0; bz < GRID; bz++) {
-        const kind = blockKind(bx, bz);
-        const bb = blockBounds(bx, bz);
-        if (kind !== 'tank') {
-          this.b.add(boxAt(BLOCK, 0.25, BLOCK, bb.cx, 0, bb.cz), kind === 'park' ? '#8CC063' : COLORS.sidewalk);
-          this.kerbs(bb);
+    // Shop signboards are painted now that the display font has loaded.
+    const signs = this.materials.signs as THREE.MeshStandardMaterial;
+    signs.map = shopSignTexture();
+    signs.needsUpdate = true;
+    // Flushed in 2x2-block chunks so the camera and the sun's shadow pass can cull what
+    // they can't see (one mesh for the whole city would be drawn in full, twice, every frame).
+    const CHUNK = 2;
+    for (let cx = 0; cx < GRID; cx += CHUNK) {
+      for (let cz = 0; cz < GRID; cz += CHUNK) {
+        for (let bx = cx; bx < Math.min(GRID, cx + CHUNK); bx++) {
+          for (let bz = cz; bz < Math.min(GRID, cz + CHUNK); bz++) this.block(bx, bz);
         }
-        if (kind === 'buildings') this.buildingsOn(bx, bz, districtOfBlock(bx, bz));
-        else if (kind === 'park') this.park(bb);
-        if (kind !== 'temple' && kind !== 'tank') this.streetFurniture(bb);
+        this.flush(`blocks-${cx}-${cz}`);
       }
     }
-    this.flush('blocks');
+  }
+
+  private block(bx: number, bz: number) {
+    const kind = blockKind(bx, bz);
+    const bb = blockBounds(bx, bz);
+    if (kind !== 'tank') {
+      const slab = worldUV(boxAt(BLOCK, 0.25, BLOCK, bb.cx, 0, bb.cz), kind === 'park' ? 4 : 2);
+      if (kind === 'park') this.b.add(slab, '#8CC063', 'grass');
+      else this.b.add(slab, COLORS.sidewalk, 'paving');
+      this.kerbs(bb);
+    }
+    if (kind === 'buildings') this.buildingsOn(bx, bz, districtOfBlock(bx, bz));
+    else if (kind === 'park') this.park(bb);
+    if (kind !== 'temple' && kind !== 'tank') this.streetFurniture(bb);
   }
 
   landmarks() {
@@ -198,7 +216,7 @@ export class CityGenerator {
       const w = rng.range(6, 16);
       const tall = rng.chance(0.12);
       const h = tall ? rng.range(25, 55) : rng.range(6, 18);
-      this.b.add(tiledBoxAt(w, h, rng.range(6, 16), x, 0, z, 3, 3), rng.pick(tones), 'facade');
+      this.b.add(tiledBoxAt(w, h, rng.range(6, 16), x, 0, z, 3, 3, 0, { variants: 4, offset: i % 4 }), rng.pick(tones), 'facade');
     }
     this.flush('skyline', false);
   }
@@ -237,7 +255,7 @@ export class CityGenerator {
         const w = two ? inner / 2 - 2 : inner - 5;
         const d = inner - 5;
         const cx = two ? x0 + inner / 4 + (i * inner) / 2 : x0 + inner / 2;
-        this.glassTower(cx, z0 + inner / 2, w, d);
+        buildGlassTower(this.ctx, cx, z0 + inner / 2, w, d);
       }
       return;
     }
@@ -258,87 +276,24 @@ export class CityGenerator {
         }
         // Prefer facing the nearer road on corner lots.
         const face: Face = (j === 0 && rng.chance(0.5)) ? 'n' : (j === nz - 1 && rng.chance(0.5)) ? 's' : edge;
-        this.house(district, cx, cz, lw - gap, ld - gap, face);
+        buildHouse(this.ctx, district, cx, cz, lw - gap, ld - gap, face);
       }
     }
-  }
-
-  private house(district: District, x: number, z: number, w: number, d: number, face: Face) {
-    const rng = this.rng;
-    const b = this.b;
-    const ranges: Record<Exclude<District, 'omr'>, [number, number]> = { tnagar: [2, 4], mylapore: [1, 3], marina: [3, 6] };
-    const floors = rng.int(...ranges[district as Exclude<District, 'omr'>]);
-    const fh = 3;
-    const base = 0.25;
-    const h = floors * fh;
-    const color = rng.pick(COLORS.facades);
-    b.add(tiledBoxAt(w, h, d, x, base, z), color, 'facade');
-    this.colliders.addCentered(x, z, w, d, base + h + 1);
-
-    // Floor ledges / sunshades: a strong horizontal line, typical of Chennai flats.
-    for (let f = 1; f < floors; f++) b.add(boxAt(w + 0.5, 0.16, d + 0.5, x, base + f * fh - 0.2, z), COLORS.ledge);
-
-    const roofY = base + h;
-    const tiled = district === 'mylapore' && floors <= 2 && rng.chance(0.55);
-    if (tiled) {
-      const side = Math.SQRT2;
-      const roof = new THREE.ConeGeometry(1, 1.8, 4).rotateY(Math.PI / 4);
-      roof.scale((w + 0.8) / side, 1, (d + 0.8) / side);
-      roof.translate(x, roofY + 0.9, z);
-      b.add(roof, '#C4562F');
-    } else {
-      // Parapet and rooftop clutter: black water tanks, stair room, dish.
-      const p = 0.18;
-      const ph = 0.8;
-      b.add(boxAt(w, ph, p, x, roofY, z - d / 2 + p / 2), color);
-      b.add(boxAt(w, ph, p, x, roofY, z + d / 2 - p / 2), color);
-      b.add(boxAt(p, ph, d - 2 * p, x - w / 2 + p / 2, roofY, z), color);
-      b.add(boxAt(p, ph, d - 2 * p, x + w / 2 - p / 2, roofY, z), color);
-      const tanks = rng.int(1, 2);
-      for (let t = 0; t < tanks; t++) {
-        const tx = x + (tanks === 2 ? (t ? 1 : -1) * Math.min(w / 3, 1.2) : rng.range(-w / 4, w / 4));
-        const tz = z + rng.range(-d / 4, d / 4);
-        b.add(cylAt(0.55, 0.6, 1.2, tx, roofY + 0.4, tz, 8), COLORS.tank);
-        b.add(cylAt(0.2, 0.3, 0.15, tx, roofY + 1.6, tz, 8), COLORS.tank);
-        b.add(boxAt(1.4, 0.4, 1.4, tx, roofY, tz), '#9A948A');
-      }
-      if (rng.chance(0.35)) b.add(boxAt(2.4, 2.5, 2.4, x - w / 4, roofY, z + d / 4), color);
-    }
-
-    // Shopfronts: awning and a signboard on the road-facing side.
-    if (district !== 'marina' && rng.chance(district === 'tnagar' ? 0.85 : 0.4)) {
-      const awn = rng.pick(COLORS.awnings);
-      const sign = rng.pick(COLORS.awnings);
-      const along = face === 'n' || face === 's' ? w : d;
-      const dir = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[face];
-      const half = face === 'n' || face === 's' ? d / 2 : w / 2;
-      const ax = x + dir[0] * (half + 0.6);
-      const az = z + dir[1] * (half + 0.6);
-      const sx = x + dir[0] * (half + 0.08);
-      const sz = z + dir[1] * (half + 0.08);
-      const horiz = face === 'n' || face === 's';
-      b.add(boxAt(horiz ? along - 0.4 : 1.2, 0.12, horiz ? 1.2 : along - 0.4, ax, base + 2.7, az), awn);
-      b.add(boxAt(horiz ? along - 0.8 : 0.12, 0.9, horiz ? 0.12 : along - 0.8, sx, base + 3.1, sz), sign);
-    }
-  }
-
-  private glassTower(x: number, z: number, w: number, d: number) {
-    const rng = this.rng;
-    const floors = rng.int(7, 17);
-    const h = floors * 3.5;
-    const tint = rng.pick(['#FFFFFF', '#E4EEF6', '#DCE9E2', '#F1E9DF']);
-    this.b.add(tiledBoxAt(w, h, d, x, 0.25, z, 3, 3.5), tint, 'glass');
-    this.b.add(boxAt(w + 0.6, 1.2, d + 0.6, x, 0.25, z), '#D7D2C9');
-    this.b.add(boxAt(w * 0.6, 2.2, d * 0.6, x, 0.25 + h, z), '#C9CED3');
-    this.b.add(boxAt(w + 0.2, 0.4, d + 0.2, x, 0.25 + h, z), '#B8BEC4');
-    this.colliders.addCentered(x, z, w + 0.6, d + 0.6, h + 2.5);
   }
 
   private park(bb: ReturnType<typeof blockBounds>) {
     const rng = this.rng;
     // Cross-shaped footpaths.
-    this.b.add(boxAt(BLOCK - 1, 0.04, 2, bb.cx, 0.25, bb.cz), '#D8CBB0');
-    this.b.add(boxAt(2, 0.06, BLOCK - 1, bb.cx, 0.25, bb.cz), '#D8CBB0');
+    this.b.add(worldUV(boxAt(BLOCK - 1, 0.04, 2, bb.cx, 0.25, bb.cz), 2), '#E3D6BC', 'paving');
+    this.b.add(worldUV(boxAt(2, 0.06, BLOCK - 1, bb.cx, 0.25, bb.cz), 2), '#E3D6BC', 'paving');
+    // Low hedges along the paths, with gaps at the crossing and the benches.
+    for (const side of [-1, 1]) {
+      for (let s = -BLOCK / 2 + 2.5; s <= BLOCK / 2 - 2.5; s += 1.4) {
+        if (Math.abs(s) < 4.8) continue;
+        addShrub(this.b, rng, bb.cx + s, 0.25, bb.cz + side * 1.6, rng.range(0.4, 0.55));
+        addShrub(this.b, rng, bb.cx + side * 1.6, 0.25, bb.cz + s, rng.range(0.4, 0.55));
+      }
+    }
     for (const [qx, qz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const x = bb.cx + qx * 6.5 + rng.range(-1.5, 1.5);
       const z = bb.cz + qz * 6.5 + rng.range(-1.5, 1.5);
@@ -366,8 +321,15 @@ export class CityGenerator {
           addShadeTree(this.b, rng, x, z, rng.range(0.85, 1.1));
           this.colliders.addCentered(x, z, 0.6, 0.6, 3);
         } else if (rng.chance(0.3)) {
-          this.b.add(cylAt(0.07, 0.1, 6, x, 0.25, z, 6), '#6E7378');
-          this.b.add(boxAt(dx ? 0.15 : 1.6, 0.12, dx ? 1.6 : 0.15, x + dz * 0.7, 6.1, z + dx * 0.7), '#6E7378');
+          // Street light: pole, arm reaching over the road, lamp head.
+          const ox = dz ? (sx < bb.cx ? -1 : 1) : 0;
+          const oz = dx ? (sz < bb.cz ? -1 : 1) : 0;
+          this.b.add(cylAt(0.07, 0.11, 6.4, x, 0.25, z, 8), '#6E7378', 'smooth');
+          this.b.add(cylAt(0.14, 0.14, 0.9, x, 0.25, z, 8), '#5D6166', 'smooth');
+          this.b.add(boxAt(ox ? 1.5 : 0.08, 0.08, oz ? 1.5 : 0.08, x + ox * 0.75, 6.5, z + oz * 0.75), '#6E7378');
+          this.b.add(boxAt(ox ? 0.6 : 0.26, 0.14, oz ? 0.6 : 0.26, x + ox * 1.45, 6.38, z + oz * 1.45), '#4A4E54');
+          this.b.add(boxAt(ox ? 0.5 : 0.18, 0.03, oz ? 0.5 : 0.18, x + ox * 1.45, 6.35, z + oz * 1.45), '#FFF6D8');
+          this.colliders.addCentered(x, z, 0.3, 0.3, 6.6);
         }
       }
     }

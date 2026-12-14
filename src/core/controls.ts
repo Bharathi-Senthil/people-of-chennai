@@ -1,18 +1,28 @@
 import * as THREE from 'three';
 import type { Colliders } from '../world/colliders';
 
-/** Keyboard state plus pointer drag/click/wheel, decoupled from what they control. */
+/**
+ * Keyboard, mouse and touch state, decoupled from what they control.
+ * One pointer dragging = look; two touch pointers = pinch to zoom (and drag to look);
+ * a short tap/click = `onClick`. The on-screen joystick writes `stick`.
+ */
 export class Input {
   readonly keys = new Set<string>();
   /** Accumulated drag since last read, in pixels. */
   drag = { x: 0, y: 0 };
   wheel = 0;
+  /** Accumulated pinch factor since last read (>1 = fingers spread = zoom in). */
+  pinch = 1;
+  /** Virtual joystick: x right, y forward, length 0..1. */
+  readonly stick = { x: 0, y: 0 };
   onClick?: (ndc: THREE.Vector2) => void;
   onKey?: (code: string) => void;
 
-  private down: { x: number; y: number; id: number } | null = null;
-  private last = { x: 0, y: 0 };
+  private pointers = new Map<number, { x: number; y: number; type: string }>();
   private moved = 0;
+  /** The current gesture used two fingers at some point: never a tap. */
+  private multi = false;
+  private spread = 0;
 
   constructor(el: HTMLElement) {
     addEventListener('keydown', (e) => {
@@ -21,35 +31,67 @@ export class Input {
       if (!e.repeat) this.onKey?.(e.code);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => this.keys.clear());
+    addEventListener('blur', () => {
+      this.keys.clear();
+      this.pointers.clear();
+    });
 
     el.addEventListener('pointerdown', (e) => {
-      this.down = { x: e.clientX, y: e.clientY, id: e.pointerId };
-      this.last = { x: e.clientX, y: e.clientY };
-      this.moved = 0;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (this.pointers.size === 0) {
+        this.moved = 0;
+        this.multi = false;
+      }
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+      if (this.pointers.size >= 2) {
+        this.multi = true;
+        this.spread = this.fingerSpread();
+      }
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
-      if (!this.down || e.pointerId !== this.down.id) return;
-      const dx = e.clientX - this.last.x;
-      const dy = e.clientY - this.last.y;
-      this.last = { x: e.clientX, y: e.clientY };
+      const p = this.pointers.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      p.x = e.clientX;
+      p.y = e.clientY;
       this.moved += Math.abs(dx) + Math.abs(dy);
-      this.drag.x += dx;
-      this.drag.y += dy;
+      if (this.pointers.size >= 2) {
+        // Two fingers: pinch zooms, moving both together looks around (half each).
+        const spread = this.fingerSpread();
+        if (this.spread > 0 && spread > 0) this.pinch *= spread / this.spread;
+        this.spread = spread;
+        this.drag.x += dx / 2;
+        this.drag.y += dy / 2;
+      } else {
+        const touch = p.type !== 'mouse';
+        this.drag.x += dx * (touch ? 1.25 : 1);
+        this.drag.y += dy * (touch ? 1.25 : 1);
+      }
     });
-    el.addEventListener('pointerup', (e) => {
-      if (!this.down || e.pointerId !== this.down.id) return;
-      if (this.moved < 6) {
+    const end = (e: PointerEvent, cancelled: boolean) => {
+      const p = this.pointers.get(e.pointerId);
+      if (!p) return;
+      this.pointers.delete(e.pointerId);
+      if (this.pointers.size === 1) this.spread = 0;
+      const slop = p.type === 'mouse' ? 6 : 12;
+      if (!cancelled && !this.multi && this.pointers.size === 0 && this.moved < slop) {
         const r = el.getBoundingClientRect();
         this.onClick?.(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
       }
-      this.down = null;
-    });
+    };
+    el.addEventListener('pointerup', (e) => end(e, false));
+    el.addEventListener('pointercancel', (e) => end(e, true));
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
       this.wheel += e.deltaY;
     }, { passive: false });
+  }
+
+  private fingerSpread() {
+    const [a, b] = [...this.pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
   axis(neg: string[], pos: string[]) {
@@ -62,10 +104,12 @@ export class Input {
     return d;
   }
 
-  consumeWheel() {
-    const w = this.wheel;
+  /** Wheel delta and pinch factor since last read, as one zoom multiplier for the camera distance. */
+  consumeZoom() {
+    const z = (1 + this.wheel * 0.0012) / this.pinch;
     this.wheel = 0;
-    return w;
+    this.pinch = 1;
+    return z;
   }
 }
 
@@ -95,10 +139,10 @@ export class FollowCamera {
     return { forward, right };
   }
 
-  applyInput(drag: { x: number; y: number }, wheel: number) {
+  applyInput(drag: { x: number; y: number }, zoom: number) {
     this.yaw -= drag.x * 0.0055;
     this.pitch = THREE.MathUtils.clamp(this.pitch + drag.y * 0.004, 0.08, 1.25);
-    this.distance = THREE.MathUtils.clamp(this.distance * (1 + wheel * 0.0012), 5, 45);
+    this.distance = THREE.MathUtils.clamp(this.distance * zoom, 4, 45);
   }
 
   private dir() {

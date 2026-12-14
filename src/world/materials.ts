@@ -1,55 +1,626 @@
 import * as THREE from 'three';
 
-export type MatKey = 'flat' | 'facade' | 'glass' | 'stripes' | 'kerb' | 'water';
+export type MatKey =
+  | 'flat'
+  | 'smooth'
+  | 'facade'
+  | 'glass'
+  | 'shop'
+  | 'signs'
+  | 'rail'
+  | 'roofTiles'
+  | 'paving'
+  | 'asphalt'
+  | 'grass'
+  | 'leaves'
+  | 'fronds'
+  | 'stripes'
+  | 'kerb'
+  | 'water';
 export type Materials = Record<MatKey, THREE.Material>;
 
-function canvasTexture(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  draw(ctx, size);
-  const tex = new THREE.CanvasTexture(canvas);
+/** Small deterministic PRNG so textures come out the same on every load. */
+function prng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function canvas(w: number, h = w) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c.getContext('2d')!;
+}
+
+function toTexture(ctx: CanvasRenderingContext2D): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(ctx.canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
 }
 
-/** One 3m x 3m facade bay: white wall (tinted by vertex colour), a window, a floor ledge line. */
-function windowTexture() {
-  return canvasTexture(128, (c, s) => {
-    c.fillStyle = '#ffffff';
-    c.fillRect(0, 0, s, s);
-    c.fillStyle = '#d9d2c6';
-    c.fillRect(0, s - 8, s, 8); // floor band
-    c.fillStyle = '#33465a';
-    c.fillRect(30, 26, 68, 62); // window
-    c.fillStyle = '#5a7590';
-    c.fillRect(34, 30, 28, 26); // reflection
-    c.fillStyle = '#ece7de';
-    c.fillRect(26, 88, 76, 6); // sill
-    c.fillStyle = '#b9b2a6';
-    c.fillRect(62, 26, 4, 62); // mullion
-  });
+function canvasTexture(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void, h = size): THREE.CanvasTexture {
+  const ctx = canvas(size, h);
+  draw(ctx, size);
+  return toTexture(ctx);
 }
 
-function glassTexture() {
-  return canvasTexture(128, (c, s) => {
-    c.fillStyle = '#e9eef2';
-    c.fillRect(0, 0, s, s);
-    const g = c.createLinearGradient(0, 0, s, s);
-    g.addColorStop(0, '#5f8fb3');
-    g.addColorStop(1, '#2f5b80');
+/** Adds fine grain: brightness jitter of +-amount on every pixel (optionally only where alpha is opaque). */
+function grain(ctx: CanvasRenderingContext2D, amount: number, seed: number) {
+  const { width: w, height: h } = ctx.canvas;
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const r = prng(seed);
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 250) continue;
+    const n = (r() - 0.5) * 2 * amount;
+    d[i] = Math.max(0, Math.min(255, d[i] + n));
+    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/**
+ * A colour texture plus a paint mask in its alpha: white in the mask = wall paint (takes the
+ * building's vertex colour), black = glass, frames and grilles (keep their own colour).
+ * Built as a DataTexture so the canvas's premultiplied alpha can't eat the colours.
+ */
+function maskedTexture(w: number, h: number, draw: (col: CanvasRenderingContext2D, mask: CanvasRenderingContext2D) => void) {
+  const col = canvas(w, h);
+  const mask = canvas(w, h);
+  mask.fillStyle = '#fff';
+  mask.fillRect(0, 0, w, h);
+  draw(col, mask);
+  const c = col.getImageData(0, 0, w, h).data;
+  const m = mask.getImageData(0, 0, w, h).data;
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const src = y * w * 4;
+    const dst = (h - 1 - y) * w * 4; // DataTextures are not flipped: row 0 is the bottom
+    for (let x = 0; x < w * 4; x += 4) {
+      out[dst + x] = c[src + x];
+      out[dst + x + 1] = c[src + x + 1];
+      out[dst + x + 2] = c[src + x + 2];
+      out[dst + x + 3] = m[src + x];
+    }
+  }
+  const tex = new THREE.DataTexture(out, w, h, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Seconds, for the foliage wind sway. The app advances it every frame. */
+export const windTime = { value: 0 };
+
+/**
+ * Foliage: two-sided cards that keep the geometry's normals on both faces (three.js normally
+ * flips them for back faces, which would turn half the leaves black), a gentle wind sway that
+ * grows with height, and a dithered fade close to the camera so the follow camera never ends
+ * up staring into a wall of leaves.
+ */
+function foliage(mat: THREE.MeshStandardMaterial) {
+  mat.side = THREE.DoubleSide;
+  mat.shadowSide = THREE.DoubleSide;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.windTime = windTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float windTime;')
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `#include <begin_vertex>
+        float sway = smoothstep(1.5, 7.0, position.y) * 0.06;
+        transformed.x += sin(windTime * 1.4 + position.x * 0.35 + position.z * 0.2) * sway;
+        transformed.z += cos(windTime * 1.1 + position.z * 0.3) * sway * 0.6;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `#include <clipping_planes_fragment>
+        float near = smoothstep(2.0, 5.5, length(vViewPosition));
+        if (near < 1.0 && near < fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)) discard;`,
+      )
+      .replace(
+        '#include <normal_fragment_begin>',
+        THREE.ShaderChunk.normal_fragment_begin.replace(/normal\s*\*=\s*faceDirection;/g, '').replace(/nonPerturbedNormal\s*\*=\s*faceDirection;/g, ''),
+      );
+  };
+  mat.customProgramCacheKey = () => 'foliage';
+  return mat;
+}
+
+/** Facade tint: vertex colour only where the map's alpha (paint mask) says wall. */
+function paintMasked(mat: THREE.MeshStandardMaterial) {
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_fragment>', '')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+        #ifdef USE_MAP
+          vec4 texel = texture2D( map, vMapUv );
+          diffuseColor.rgb *= texel.rgb * mix( vec3( 1.0 ), vColor.rgb, texel.a );
+        #endif`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'paint-masked';
+  return mat;
+}
+
+// ---------------------------------------------------------------------------
+// Facades: one 3 m x 3 m bay is 256 px (85 px per metre). Openings all top out at
+// 2.25 m above the floor so sunshades and balconies line up whatever the variant.
+
+const PX = 256 / 3;
+const yAt = (m: number) => Math.round(256 - m * PX);
+
+type Opening = { x0: number; x1: number; bottom: number; top: number };
+
+function drawOpening(c: CanvasRenderingContext2D, m: CanvasRenderingContext2D, ox: number, o: Opening, frame: string, kind: 'window' | 'door' | 'vent', r: () => number) {
+  const x0 = ox + o.x0;
+  const x1 = ox + o.x1;
+  const y0 = yAt(o.top);
+  const y1 = yAt(o.bottom);
+  const f = 7;
+  // Sunshade (chajja) line over the opening, and its soft shadow.
+  c.fillStyle = '#f4f2ee';
+  c.fillRect(x0 - 16, y0 - 14, x1 - x0 + 32, 9);
+  // Frame and glass are unpainted (mask black).
+  m.fillStyle = '#000';
+  m.fillRect(x0, y0, x1 - x0, y1 - y0);
+  c.fillStyle = frame;
+  c.fillRect(x0, y0, x1 - x0, y1 - y0);
+  const gx0 = x0 + f;
+  const gy0 = y0 + f;
+  const gw = x1 - x0 - 2 * f;
+  const gh = y1 - y0 - 2 * f;
+  if (kind === 'door') {
+    // Glazed upper half, panelled lower half.
+    const split = gy0 + gh * 0.45;
+    const g = c.createLinearGradient(0, gy0, 0, split);
+    g.addColorStop(0, '#86a0b6');
+    g.addColorStop(1, '#40566a');
     c.fillStyle = g;
-    c.fillRect(0, 14, s, s - 28);
-    c.fillStyle = 'rgba(255,255,255,0.35)';
-    c.fillRect(0, 14, s, 4);
-    c.fillStyle = '#c9d3dc';
-    c.fillRect(s / 2 - 2, 14, 4, s - 28);
+    c.fillRect(gx0, gy0, gw, split - gy0);
+    c.fillStyle = shade(frame, 0.06);
+    c.fillRect(gx0, split + 4, gw / 2 - 3, gy0 + gh - split - 4);
+    c.fillRect(gx0 + gw / 2 + 3, split + 4, gw / 2 - 3, gy0 + gh - split - 4);
+  } else {
+    const g = c.createLinearGradient(0, gy0, 0, gy0 + gh);
+    g.addColorStop(0, kind === 'vent' ? '#55687a' : '#7d97ae');
+    g.addColorStop(0.55, '#34485b');
+    g.addColorStop(1, '#253341');
+    c.fillStyle = g;
+    c.fillRect(gx0, gy0, gw, gh);
+    if (r() < 0.6 && kind === 'window') {
+      // A curtain drawn halfway.
+      c.fillStyle = ['#d9a441', '#b8574a', '#e8e1cf', '#5f8b7a'][Math.floor(r() * 4)];
+      c.globalAlpha = 0.85;
+      c.fillRect(gx0 + gw * 0.55, gy0, gw * 0.45, gh);
+      c.globalAlpha = 1;
+    }
+    // Sky glint.
+    c.fillStyle = 'rgba(255,255,255,0.18)';
+    c.beginPath();
+    c.moveTo(gx0, gy0 + gh * 0.5);
+    c.lineTo(gx0 + gw * 0.35, gy0);
+    c.lineTo(gx0 + gw * 0.5, gy0);
+    c.lineTo(gx0, gy0 + gh * 0.75);
+    c.fill();
+  }
+  // Mullion, transom.
+  c.fillStyle = frame;
+  if (kind !== 'vent') c.fillRect((x0 + x1) / 2 - 3, y0, 6, y1 - y0);
+  if (kind === 'window') c.fillRect(x0, gy0 + gh * 0.28, x1 - x0, 5);
+  // Steel window grille: thin bars, typical of Chennai flats.
+  if (kind !== 'door') {
+    c.fillStyle = 'rgba(25,28,32,0.85)';
+    for (let x = gx0 + 9; x < gx0 + gw - 4; x += 11) c.fillRect(x, gy0, 2, gh);
+    c.fillRect(gx0, gy0 + gh * 0.62, gw, 2);
+  }
+  // Shadow cast by the sunshade.
+  const sh = c.createLinearGradient(0, y0, 0, y0 + 26);
+  sh.addColorStop(0, 'rgba(0,0,0,0.35)');
+  sh.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = sh;
+  c.fillRect(x0 - 16, y0 - 5, x1 - x0 + 32, 31);
+  // Sill and the rain streaks under it.
+  if (kind !== 'door') {
+    c.fillStyle = '#f4f2ee';
+    c.fillRect(x0 - 6, y1, x1 - x0 + 12, 6);
+    m.fillStyle = '#fff';
+    m.fillRect(x0 - 6, y1, x1 - x0 + 12, 6);
+    for (let i = 0; i < 7; i++) {
+      const sx = x0 + r() * (x1 - x0);
+      const len = 15 + r() * 45;
+      const st = c.createLinearGradient(0, y1 + 6, 0, y1 + 6 + len);
+      st.addColorStop(0, 'rgba(60,50,40,0.16)');
+      st.addColorStop(1, 'rgba(60,50,40,0)');
+      c.fillStyle = st;
+      c.fillRect(sx, y1 + 6, 2 + r() * 4, len);
+    }
+  }
+}
+
+function shade(hex: string, k: number) {
+  const c = new THREE.Color(hex);
+  return '#' + c.offsetHSL(0, 0, k).getHexString();
+}
+
+/** Four facade bays side by side: window, window with curtains, narrow window + ventilator, balcony door. */
+function facadeAtlas() {
+  const r = prng(11);
+  return maskedTexture(1024, 256, (c, m) => {
+    // Wall: off-white so the vertex colour reads true, with a weathered lower half.
+    c.fillStyle = '#e4e0d8';
+    c.fillRect(0, 0, 1024, 256);
+    for (let i = 0; i < 40; i++) {
+      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, 'rgba(90,80,65,0.07)');
+      g.addColorStop(1, 'rgba(90,80,65,0)');
+      c.save();
+      c.translate(r() * 1024, 150 + r() * 120);
+      c.scale(30 + r() * 60, 20 + r() * 40);
+      c.fillStyle = g;
+      c.fillRect(-1, -1, 2, 2);
+      c.restore();
+    }
+    // Slab band at the bottom of every floor.
+    c.fillStyle = '#f2efe9';
+    c.fillRect(0, 246, 1024, 10);
+    c.fillStyle = 'rgba(0,0,0,0.12)';
+    c.fillRect(0, 244, 1024, 2);
+
+    const frames = ['#3f6f6b', '#6b4b3a', '#3f6f6b', '#2f5d43'];
+    drawOpening(c, m, 0, { x0: 64, x1: 192, bottom: 0.9, top: 2.25 }, frames[0], 'window', r);
+    drawOpening(c, m, 256, { x0: 58, x1: 198, bottom: 0.9, top: 2.25 }, frames[1], 'window', r);
+    drawOpening(c, m, 512, { x0: 44, x1: 124, bottom: 0.9, top: 2.25 }, frames[2], 'window', r);
+    drawOpening(c, m, 512, { x0: 158, x1: 214, bottom: 1.8, top: 2.25 }, frames[2], 'vent', r);
+    drawOpening(c, m, 768, { x0: 76, x1: 180, bottom: 0.12, top: 2.25 }, frames[3], 'door', r);
+    grain(c, 9, 12);
   });
 }
 
-/** Red and white vertical bands: the paint on Tamil temple compound walls. */
+/** Curtain-wall bays for the OMR towers: spandrel panel, mullions, glass with varying reflections and blinds. */
+function glassAtlas() {
+  const r = prng(21);
+  return canvasTexture(1024, (c) => {
+    for (let v = 0; v < 4; v++) {
+      const ox = v * 256;
+      // Spandrel (opaque band hiding the floor slab).
+      c.fillStyle = '#d5d9dc';
+      c.fillRect(ox, 0, 256, 256);
+      const top = 8;
+      const bottom = 186;
+      for (let p = 0; p < 2; p++) {
+        const px = ox + p * 128;
+        const g = c.createLinearGradient(px, top, px + 128, bottom);
+        const light = 0.75 + r() * 0.5;
+        g.addColorStop(0, `rgb(${110 * light},${150 * light},${185 * light})`);
+        g.addColorStop(0.5, `rgb(${50 * light},${85 * light},${120 * light})`);
+        g.addColorStop(1, `rgb(${35 * light},${60 * light},${88 * light})`);
+        c.fillStyle = g;
+        c.fillRect(px + 4, top, 120, bottom - top);
+        if (r() < 0.45) {
+          // Blinds pulled partway down.
+          c.fillStyle = 'rgba(225,225,215,0.75)';
+          const bh = 20 + r() * 80;
+          c.fillRect(px + 4, top, 120, bh);
+          c.fillStyle = 'rgba(0,0,0,0.08)';
+          for (let y = top + 4; y < top + bh; y += 5) c.fillRect(px + 4, y, 120, 1);
+        }
+        // Reflection streak.
+        c.fillStyle = 'rgba(255,255,255,0.12)';
+        c.beginPath();
+        c.moveTo(px + 4, bottom - 40);
+        c.lineTo(px + 70, top);
+        c.lineTo(px + 95, top);
+        c.lineTo(px + 4, bottom);
+        c.fill();
+      }
+      // Mullions and transoms.
+      c.fillStyle = '#9aa4ad';
+      c.fillRect(ox, 0, 4, 256);
+      c.fillRect(ox + 126, 0, 4, 256);
+      c.fillRect(ox + 252, 0, 4, 256);
+      c.fillRect(ox, bottom, 256, 4);
+      c.fillRect(ox, top - 4, 256, 4);
+    }
+  }, 256);
+}
+
+/** Ground-floor shops, open for business: shelves, goods, a tube light and a half-rolled shutter. */
+function shopAtlas() {
+  const r = prng(31);
+  return canvasTexture(1024, (c) => {
+    const themes = [
+      ['#c2185b', '#f9a825', '#7b1fa2', '#00897b', '#e64a19', '#3949ab'], // silks and saris
+      ['#8d6e63', '#ffcc80', '#a1887f', '#fff3e0', '#6d4c41', '#d7ccc8'], // provisions: sacks and jars
+      ['#ffb74d', '#fff176', '#ff8a65', '#f5f5f5', '#e57373', '#ffd54f'], // sweets
+      ['#1e88e5', '#212121', '#e53935', '#43a047', '#fdd835', '#90a4ae'], // mobiles and electricals
+    ];
+    for (let v = 0; v < 4; v++) {
+      const ox = v * 256;
+      c.fillStyle = '#d8d2c6';
+      c.fillRect(ox, 0, 256, 256);
+      const top = yAt(2.7);
+      // Interior.
+      const g = c.createLinearGradient(0, top, 0, 256);
+      g.addColorStop(0, '#5a4a3c');
+      g.addColorStop(1, '#2e251e');
+      c.fillStyle = g;
+      c.fillRect(ox + 10, top, 236, 256 - top);
+      // Shelves of goods.
+      const cols = themes[v];
+      for (let row = 0; row < 4; row++) {
+        const y = top + 34 + row * 34;
+        c.fillStyle = '#6d5a48';
+        c.fillRect(ox + 14, y + 26, 228, 4);
+        for (let x = ox + 16; x < ox + 240; ) {
+          const bw = 6 + r() * 14;
+          const bh = 12 + r() * 14;
+          c.fillStyle = cols[Math.floor(r() * cols.length)];
+          c.fillRect(x, y + 26 - bh, bw - 1, bh);
+          x += bw;
+        }
+      }
+      // Counter.
+      c.fillStyle = v === 2 ? 'rgba(200,230,240,0.55)' : '#7a5c43';
+      c.fillRect(ox + 20, 206, 216, 50);
+      c.fillStyle = 'rgba(255,255,255,0.25)';
+      c.fillRect(ox + 20, 206, 216, 4);
+      // Tube light glow.
+      c.fillStyle = '#fffbe8';
+      c.fillRect(ox + 90, top + 26, 76, 4);
+      const glow = c.createRadialGradient(ox + 128, top + 28, 2, ox + 128, top + 28, 90);
+      glow.addColorStop(0, 'rgba(255,250,225,0.35)');
+      glow.addColorStop(1, 'rgba(255,250,225,0)');
+      c.fillStyle = glow;
+      c.fillRect(ox + 10, top, 236, 120);
+      // Half-rolled shutter.
+      c.fillStyle = '#9ea3a6';
+      c.fillRect(ox + 10, top, 236, 22);
+      c.fillStyle = 'rgba(0,0,0,0.25)';
+      for (let y = top + 3; y < top + 22; y += 4) c.fillRect(ox + 10, y, 236, 1);
+      // Pillars.
+      c.fillStyle = '#cfc8bb';
+      c.fillRect(ox, top, 10, 256 - top);
+      c.fillRect(ox + 246, top, 10, 256 - top);
+    }
+    grain(c, 6, 32);
+  }, 256);
+}
+
+/** Made-up shop names for the signboards (16 rows of one atlas). */
+export const SHOP_NAMES = [
+  'Selvi Stores', 'Thendral Textiles', 'Arul Medicals', 'Malar Flowers',
+  'Ganesh Hardwares', 'Vel Mobiles', 'Kaveri Sweets', 'Nila Opticals',
+  'Anbu Tiffin Centre', 'Meena Fancy Store', 'Raja Xerox', 'Kannan Bakery',
+  'Surya Electricals', 'Ponni Rice Mandi', 'Muthu Tailors', 'Kavitha Silks',
+];
+
+/** Signboard atlas: one row per shop. Drawn once the display font has loaded. */
+export function shopSignTexture() {
+  const bgs = ['#c62828', '#1565c0', '#2e7d32', '#f9a825', '#6a1b9a', '#00838f', '#ef6c00', '#ad1457'];
+  return canvasTexture(1024, (c) => {
+    SHOP_NAMES.forEach((name, i) => {
+      const y = i * 128;
+      const bg = bgs[i % bgs.length];
+      c.fillStyle = bg;
+      c.fillRect(0, y, 1024, 128);
+      c.fillStyle = 'rgba(255,255,255,0.9)';
+      c.fillRect(0, y, 1024, 6);
+      c.fillRect(0, y + 122, 1024, 6);
+      c.strokeStyle = 'rgba(255,255,255,0.6)';
+      c.lineWidth = 3;
+      c.strokeRect(14, y + 16, 996, 96);
+      c.fillStyle = bg === '#f9a825' ? '#1a1a1a' : '#fff8e1';
+      c.font = '800 76px "Big Shoulders Display", Impact, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(name.toUpperCase(), 512, y + 66, 960);
+    });
+  }, 2048);
+}
+
+/** Steel balcony railing, 1 m x 1 m, alpha-tested. Light grey so the vertex colour paints it. */
+function railTexture() {
+  return canvasTexture(128, (c, s) => {
+    c.clearRect(0, 0, s, s);
+    c.fillStyle = '#e8e8e8';
+    c.fillRect(0, 0, s, 10); // hand rail
+    c.fillRect(0, s - 8, s, 8); // bottom rail
+    c.fillRect(0, s * 0.45, s, 4);
+    for (let x = 4; x < s; x += 13) c.fillRect(x, 0, 3, s);
+    // A bit of decoration in the middle band: diamonds.
+    c.strokeStyle = '#e8e8e8';
+    c.lineWidth = 3;
+    for (let x = 0; x < s; x += 32) {
+      c.beginPath();
+      c.moveTo(x, s * 0.47);
+      c.lineTo(x + 16, s * 0.3);
+      c.lineTo(x + 32, s * 0.47);
+      c.stroke();
+    }
+  });
+}
+
+/** Mangalore-tile courses, 1 m x 1 m. */
+function roofTileTexture() {
+  return canvasTexture(128, (c, s) => {
+    c.fillStyle = '#e0e0e0';
+    c.fillRect(0, 0, s, s);
+    for (let row = 0; row < 4; row++) {
+      const y = row * 32;
+      const g = c.createLinearGradient(0, y, 0, y + 32);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.8, '#cfcfcf');
+      g.addColorStop(1, '#8a8a8a');
+      c.fillStyle = g;
+      c.fillRect(0, y, s, 32);
+      c.fillStyle = 'rgba(0,0,0,0.25)';
+      for (let x = (row % 2) * 16; x < s; x += 32) c.fillRect(x, y, 2, 32);
+    }
+    grain(c, 14, 41);
+  });
+}
+
+/** Square cement pavers, 2 m x 2 m (25 cm tiles). */
+function pavingTexture() {
+  const r = prng(51);
+  return canvasTexture(512, (c, s) => {
+    c.fillStyle = '#a9a6a0';
+    c.fillRect(0, 0, s, s);
+    const n = 8;
+    const t = s / n;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const v = 225 + Math.floor((r() - 0.5) * 30);
+        c.fillStyle = `rgb(${v},${v - 2},${v - 6})`;
+        c.fillRect(i * t + 2, j * t + 2, t - 4, t - 4);
+      }
+    }
+    for (let i = 0; i < 14; i++) {
+      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, 'rgba(60,55,45,0.12)');
+      g.addColorStop(1, 'rgba(60,55,45,0)');
+      c.save();
+      c.translate(r() * s, r() * s);
+      c.scale(20 + r() * 50, 20 + r() * 50);
+      c.fillStyle = g;
+      c.fillRect(-1, -1, 2, 2);
+      c.restore();
+    }
+    grain(c, 10, 52);
+  });
+}
+
+/** Worn asphalt, 8 m x 8 m: aggregate grain, tar patches, a few cracks. */
+function asphaltTexture() {
+  const r = prng(61);
+  return canvasTexture(512, (c, s) => {
+    c.fillStyle = '#dedede';
+    c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 6; i++) {
+      c.fillStyle = `rgba(40,40,40,${0.04 + r() * 0.05})`;
+      c.beginPath();
+      const cx = r() * s;
+      const cy = r() * s;
+      const rad = 20 + r() * 50;
+      for (let a = 0; a < Math.PI * 2; a += 0.6) {
+        const rr = rad * (0.7 + r() * 0.5);
+        c.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+      }
+      c.fill();
+    }
+    c.strokeStyle = 'rgba(30,30,30,0.18)';
+    c.lineWidth = 1.2;
+    for (let i = 0; i < 3; i++) {
+      c.beginPath();
+      let x = r() * s;
+      let y = r() * s;
+      c.moveTo(x, y);
+      for (let k = 0; k < 8; k++) {
+        x += (r() - 0.5) * 40;
+        y += (r() - 0.5) * 40;
+        c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+    grain(c, 26, 62);
+  });
+}
+
+/** Lawn, 4 m x 4 m: patchy so it doesn't read as a flat colour. */
+function grassTexture() {
+  const r = prng(71);
+  return canvasTexture(256, (c, s) => {
+    c.fillStyle = '#d8d8d8';
+    c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 40; i++) {
+      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      const light = r() < 0.5;
+      g.addColorStop(0, light ? 'rgba(255,255,220,0.3)' : 'rgba(40,60,20,0.2)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.save();
+      c.translate(r() * s, r() * s);
+      c.scale(15 + r() * 40, 15 + r() * 40);
+      c.fillStyle = g;
+      c.fillRect(-1, -1, 2, 2);
+      c.restore();
+    }
+    for (let i = 0; i < 2500; i++) {
+      const v = 150 + Math.floor(r() * 105);
+      c.fillStyle = `rgba(${v},${v},${v - 30},0.6)`;
+      c.fillRect(r() * s, r() * s, 1, 2 + r() * 3);
+    }
+  });
+}
+
+/** A spray of leaves on transparent ground, for alpha-tested canopy cards. Pale so vertex colour tints it. */
+function leafTexture() {
+  const r = prng(81);
+  return canvasTexture(256, (c, s) => {
+    c.clearRect(0, 0, s, s);
+    const cx = s / 2;
+    for (let i = 0; i < 150; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * s * 0.42;
+      const x = cx + Math.cos(a) * d;
+      const y = cx + Math.sin(a) * d;
+      const v = 175 + Math.floor(r() * 80);
+      c.save();
+      c.translate(x, y);
+      c.rotate(r() * Math.PI * 2);
+      c.fillStyle = `rgb(${v - 10},${v},${v - 30})`;
+      c.beginPath();
+      c.ellipse(0, 0, 12 + r() * 6, 5 + r() * 2.5, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = `rgba(0,0,0,0.18)`;
+      c.fillRect(-11, -0.5, 22, 1);
+      c.restore();
+    }
+  });
+}
+
+/** A coconut frond: midrib along v with long leaflets raking towards the tip. */
+function frondTexture() {
+  const r = prng(91);
+  return canvasTexture(128, (c, w) => {
+    const h = 512;
+    c.clearRect(0, 0, w, h);
+    const mid = w / 2;
+    for (let y = 8; y < h - 4; y += 7) {
+      const t = y / h; // 0 at the tip (top of the canvas), 1 at the base
+      const len = (mid - 6) * Math.min(1, 0.25 + t * 1.4) * (0.85 + r() * 0.15);
+      const v = 185 + Math.floor(r() * 70);
+      c.strokeStyle = `rgb(${v - 10},${v},${v - 35})`;
+      c.lineWidth = 5;
+      for (const side of [-1, 1]) {
+        c.beginPath();
+        c.moveTo(mid, y);
+        c.quadraticCurveTo(mid + side * len * 0.6, y - len * 0.35, mid + side * len, y - len * 0.75);
+        c.stroke();
+      }
+    }
+    c.fillStyle = '#c9c2a0';
+    c.fillRect(mid - 2, 0, 4, h);
+  }, 512);
+}
+
 function stripeTexture() {
   return canvasTexture(64, (c, s) => {
     c.fillStyle = '#f7f1e6';
@@ -70,12 +641,36 @@ function kerbTexture() {
 
 export function createMaterials(): Materials {
   const base = { vertexColors: true, flatShading: true } as const;
+  const shop = shopAtlas();
   return {
     flat: new THREE.MeshStandardMaterial({ ...base, roughness: 0.92 }),
-    facade: new THREE.MeshStandardMaterial({ ...base, roughness: 0.85, map: windowTexture() }),
-    glass: new THREE.MeshStandardMaterial({ ...base, roughness: 0.3, metalness: 0.25, map: glassTexture() }),
+    smooth: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+    facade: paintMasked(new THREE.MeshStandardMaterial({ ...base, roughness: 0.88, map: facadeAtlas() })),
+    glass: new THREE.MeshStandardMaterial({ ...base, roughness: 0.12, metalness: 0.55, map: glassAtlas(), envMapIntensity: 1 }),
+    shop: new THREE.MeshStandardMaterial({ ...base, roughness: 0.8, map: shop, emissiveMap: shop, emissive: '#ffffff', emissiveIntensity: 0.22 }),
+    signs: new THREE.MeshStandardMaterial({ ...base, roughness: 0.6, emissive: '#ffffff', emissiveIntensity: 0.12 }),
+    rail: new THREE.MeshStandardMaterial({ ...base, roughness: 0.5, metalness: 0.2, map: railTexture(), alphaTest: 0.5 }),
+    roofTiles: new THREE.MeshStandardMaterial({ ...base, roughness: 0.9, map: roofTileTexture() }),
+    paving: new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, map: pavingTexture() }),
+    asphalt: new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, map: asphaltTexture() }),
+    grass: new THREE.MeshStandardMaterial({ ...base, roughness: 1, map: grassTexture() }),
+    leaves: foliage(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, map: leafTexture(), alphaTest: 0.5, alphaToCoverage: true })),
+    fronds: foliage(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, map: frondTexture(), alphaTest: 0.5, alphaToCoverage: true })),
     stripes: new THREE.MeshStandardMaterial({ ...base, roughness: 0.9, map: stripeTexture() }),
     kerb: new THREE.MeshStandardMaterial({ ...base, roughness: 0.9, map: kerbTexture() }),
     water: new THREE.MeshStandardMaterial({ ...base, roughness: 0.25, metalness: 0.1 }),
   };
+}
+
+/** Sky reflections for the glass towers (and nothing else, so the lighting balance stays put). */
+export function addReflections(materials: Materials, renderer: THREE.WebGLRenderer, sky: THREE.Object3D) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const scene = new THREE.Scene();
+  scene.add(sky);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(1300, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#b9a888' }));
+  ground.position.y = -40;
+  scene.add(ground);
+  const env = pmrem.fromScene(scene, 0.02, 1, 3000).texture;
+  (materials.glass as THREE.MeshStandardMaterial).envMap = env;
+  pmrem.dispose();
 }

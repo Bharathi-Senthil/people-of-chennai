@@ -25,10 +25,22 @@ zoom, **click** the ground to walk there, **click a person** or press **E** near
 them to open their card, **Esc** to close. The "Met" chip (top right) lists
 everyone and can take you to them.
 
+On phones and tablets: put your left thumb anywhere in the bottom-left corner
+and a **thumb-stick** appears under it. Push a little to stroll, further to walk,
+all the way to the rim to **run**. **Drag** anywhere else to look, **pinch** to
+zoom, **tap** the ground to walk there or a person to meet them, and tap the
+**"Say vanakkam"** button when you're next to someone.
+
 ## How it's built
 
 Plain [Three.js](https://threejs.org) + TypeScript + Vite. The city is
-generated procedurally from a seed and merged into a handful of draw calls.
+generated procedurally from a seed and merged per material in 2×2-block chunks
+(so the camera and the sun's shadow pass can cull what they don't see).
+Buildings are painted-plaster walk-ups with grilled windows, sunshades,
+balconies (railings, washing, pot plants), shops with signboards and awnings,
+AC units and rooftop water tanks; OMR has glass towers with fins. Trees are
+rain trees, neem, gulmohar and konrai built from leaf cards, plus coconut palms.
+All of it is drawn in code: the textures are painted on canvases at load.
 People are rigged, animated low-poly humans (CC0, by Quaternius; see
 [CREDITS.md](CREDITS.md)) that idle, walk, run and wave, with clip speed matched
 to movement speed. Pedestrians stroll the sidewalks and the beach.
@@ -39,16 +51,20 @@ src/
   config.ts                world grid, palette, seed
   core/                    seeded RNG, input + third-person camera, GPU check
   world/
-    city.ts                roads, blocks, buildings, parks, beach, skyline
+    city.ts                roads, blocks, parks, street furniture, beach, skyline
+    buildings.ts           walk-up houses (balconies, shops, terraces) and glass towers
+    nature.ts              street-tree species, palms, shrubs, benches
     landmarks.ts           gopuram + temple, temple tank, lighthouse, kaapi stall
     environment.ts         sky dome, sun/hemisphere light, animated sea
     builder.ts             MeshBuilder: merges primitives per material
-    materials.ts           canvas textures: windows, glass, temple stripes, kerbs
+    materials.ts           canvas textures (facades, shops, signs, rails, paving, asphalt,
+                           leaves, fronds) and the facade/foliage shader tweaks
     districts.ts           Mylapore / T. Nagar / OMR / Beach Road, ground height
     colliders.ts, spots.ts walkable-space rects; where people stand
   entities/                humans (rigged GLB people), player, NPCs, pedestrians, traffic, cows
   data/people.ts           Person schema + sample profiles
   ui/ui.ts                 hero, loader, HUD, profile card, directory
+  ui/joystick.ts           floating thumb-stick for touch screens
 ```
 
 ### People models
