@@ -18,7 +18,7 @@ import { buildGlassTower, buildHouse, type Face } from './buildings';
 import { Colliders } from './colliders';
 import { blockKind, districtOfBlock, type District } from './districts';
 import { buildKaapiStall, buildLighthouse, buildTank, buildTemple, makeSign } from './landmarks';
-import { shopSignTexture, type Materials } from './materials';
+import { decalTexture, shopSignTexture, type Materials } from './materials';
 import { addBench, addPalm, addShadeTree, addShrub } from './nature';
 
 export interface CityResult {
@@ -111,6 +111,9 @@ export class CityGenerator {
     const signs = this.materials.signs as THREE.MeshStandardMaterial;
     signs.map = shopSignTexture();
     signs.needsUpdate = true;
+    const decals = this.materials.decals as THREE.MeshStandardMaterial;
+    decals.map = decalTexture();
+    decals.needsUpdate = true;
     // Flushed in 2x2-block chunks so the camera and the sun's shadow pass can cull what
     // they can't see (one mesh for the whole city would be drawn in full, twice, every frame).
     const CHUNK = 2;

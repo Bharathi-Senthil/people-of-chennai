@@ -14,6 +14,7 @@ const STOP = ROAD / 2 + 3.3;
 
 const DRIVERS: HumanLook[] = [{ model: 'm-casual' }, { model: 'm-veshti', top: '#b9a071' }];
 const PASSENGERS: HumanLook[] = [{ model: 'w-tee', top: '#7a3f8f' }, { model: 'm-shirt' }];
+const MOTORISTS: HumanLook[] = [{ model: 'm-office' }, { model: 'w-formal' }, { model: 'm-shirt' }];
 const RIDERS: HumanLook[] = [{ model: 'm-tee', top: '#2f6f8f' }, { model: 'm-shirt' }, { model: 'w-tee', top: '#b8433a' }];
 const PILLION: HumanLook[] = [{ model: 'm-tee', top: '#c9c2ae' }];
 
@@ -50,7 +51,7 @@ export interface Obstacle {
 export class Traffic {
   readonly group = new THREE.Group();
   /** Models the library must have loaded first. */
-  static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION].map((l) => l.model);
+  static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION, ...MOTORISTS].map((l) => l.model);
   private vehicles: Vehicle[] = [];
   private lanes = new Map<string, Vehicle[]>();
   private fleets = new Map<Kind, Fleet>();
@@ -92,7 +93,7 @@ export class Traffic {
       this.lanes.get(key)!.push(v);
     }
     for (const [kind, n] of counts) {
-      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : [];
+      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : kind === 'bus' ? [] : [MOTORISTS];
       const f = new Fleet(kind, n, materials, rng, lib, looks);
       this.fleets.set(kind, f);
       this.group.add(f.group);

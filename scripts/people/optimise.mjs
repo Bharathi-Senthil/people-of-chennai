@@ -33,11 +33,13 @@ for (const file of readdirSync(src).filter((f) => f.endsWith('.glb'))) {
     const far = doc.createMesh(`${node.getName()}_far`);
     for (const prim of mesh.listPrimitives()) {
       const copy = prim.clone();
+      for (const t of copy.listTargets()) copy.removeTarget(t); // nobody sees a blink from across the street
       for (const sem of copy.listSemantics()) copy.setAttribute(sem, prim.getAttribute(sem).clone());
       copy.setIndices(prim.getIndices().clone());
       far.addPrimitive(copy);
       simplifyPrimitive(copy, { simplifier: MeshoptSimplifier, ratio: isHair ? 0.4 : 0.16, error: isHair ? 0.02 : 0.012 });
     }
+    far.setWeights([]);
     const farNode = doc.createNode(`${node.getName()}_far`).setMesh(far).setSkin(node.getSkin());
     (node.getParentNode() ?? root.listScenes()[0]).addChild(farNode);
     stats.push(`${node.getName()} ${count(mesh)}/${count(far)}`);

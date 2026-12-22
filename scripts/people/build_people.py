@@ -36,21 +36,21 @@ CAST = {
     'm-casual': dict(moustache=True, g=1, age=.6, weight=.72, muscle=.45, height=.45, skin=.62, hair='short01', outfit='male_casualsuit01', shoes='shoes04', brow='eyebrow002'),
     'm-veshti': dict(plain=True, moustache=True, g=1, age=.68, weight=.6, muscle=.45, height=.45, skin=.7, hair='short04', outfit='male_casualsuit01', shoes=None, brow='eyebrow008', garment='veshti'),
     'm-office': dict(g=1, age=.5, weight=.5, muscle=.5, height=.58, skin=.35, hair='short02', outfit='male_elegantsuit01', shoes='shoes03', brow='eyebrow001'),
-    'w-saree': dict(g=0, age=.52, weight=.55, muscle=.4, height=.5, skin=.45, hair='braid01', outfit=None, shoes=None, brow='eyebrow009', garment='saree'),
+    'w-saree': dict(g=0, age=.52, weight=.55, muscle=.4, height=.5, skin=.45, hair='ponytail01', outfit=None, shoes=None, brow='eyebrow009', garment='saree'),
     'w-tee': dict(g=0, age=.42, weight=.45, muscle=.45, height=.55, skin=.38, hair='ponytail01', outfit='female_casualsuit01', shoes='shoes06', brow='eyebrow011'),
     'w-kurti': dict(g=0, age=.45, weight=.5, muscle=.4, height=.5, skin=.55, hair='long01', outfit='female_sportsuit01', shoes=None, brow='eyebrow009', garment='kurti'),
-    'w-formal': dict(g=0, age=.5, weight=.5, muscle=.45, height=.55, skin=.3, hair='bob01', outfit='female_elegantsuit01', shoes='shoes03', brow='eyebrow011'),
+    'w-formal': dict(g=0, age=.5, weight=.5, muscle=.45, height=.55, skin=.3, hair='ponytail01', outfit='female_elegantsuit01', shoes='shoes03', brow='eyebrow011'),
 }
 
-# Texture atlas: name -> (x, y, w, h) in pixels from the top left of a 2048 x 1024 sheet.
-ATLAS = (2048, 1024)
+# Texture atlas: name -> (x, y, w, h) in pixels from the top left of a 2560 x 1024 sheet. The head gets the most.
+ATLAS = (2560, 1024)
 SLOT = {
-    'head': (0, 0, 512, 1024), 'outfit': (512, 0, 1024, 1024), 'hair': (1536, 0, 512, 512), 'body': (1536, 512, 256, 256),
-    'shoes': (1792, 512, 256, 256), 'eyes': (1536, 768, 128, 128), 'brow': (1664, 768, 256, 128), 'lash': (1920, 768, 128, 128),
-    'fabric': (1536, 896, 512, 128),
+    'head': (0, 0, 1024, 1024), 'outfit': (1024, 0, 1024, 1024), 'hair': (2048, 0, 512, 512), 'body': (2048, 512, 256, 256),
+    'shoes': (2304, 512, 256, 256), 'eyes': (2048, 768, 384, 128), 'lash': (2432, 768, 128, 128), 'fabric': (2048, 896, 512, 128),
 }
 HEAD_CROP = (.625, .17, .375, .72)  # where the head sits in MakeHuman's skin map (from the top left)
 PAD = 3
+BLINK = True
 
 BONES = [('pelvis', 'Hips', None), ('spine_01', 'Chest', None), ('spine_02', 'Chest3', None), ('spine_03', 'Chest4', None),
          ('neck_01', 'Neck', None), ('head', 'Head', None)]
@@ -78,7 +78,7 @@ def skin_maps(c):
     hairy[y0:int(.90 * 2048), x0:x1] = dark[y0:int(.90 * 2048), x0:x1].mean(-1) < 30
     # Drop specks (lashes, nostrils), then bring the hairline forward to meet the hair model.
     small = Image.fromarray((hairy * 255).astype(np.uint8)).resize((256, 256), Image.BOX).point(lambda v: 255 if v > 200 else 0)
-    small = small.filter(ImageFilter.MinFilter(7)).filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(1.2))
+    small = small.filter(ImageFilter.MinFilter(7)).filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(2.6))
     m = np.asarray(small.resize(size, Image.BICUBIC)).astype(float)[..., None] / 255
     mix = mix * (1 - m * .85) + np.array([.075, .062, .055]) * m * .85  # cropped black hair on the scalp
     lum = mix.mean(-1, keepdims=True)
@@ -101,6 +101,11 @@ def outfit_map(name, plain=False):
     if plain:  # wash the colour out so the app can dye it
         l = im.mean(-1, keepdims=True)
         im = np.repeat(np.clip(l / np.percentile(l, 60) * .74, 0, .95), 3, 2)
+    if name == 'male_casualsuit03':  # a light formal shirt with a fine stripe, dyeable
+        r, g, b = im[..., 0], im[..., 1], im[..., 2]
+        jeans = np.asarray(Image.fromarray(((b > r * 1.25) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(5))) > 0
+        shirt = np.repeat((.80 - .22 * np.clip(im.mean(-1) * 1.6, 0, 1))[..., None], 3, 2)
+        im = np.where(jeans[..., None], im, shirt)
     if name in ('male_casualsuit04', 'female_casualsuit01', 'female_sportsuit01', 'male_casualsuit02'):
         # Plain, dyeable cotton instead of the pack's blue shirt with a logo.
         r, g, b = im[..., 0], im[..., 1], im[..., 2]
@@ -165,16 +170,21 @@ def add_moustache(head, lip):
     w, h = head.size
     cx, cy, cw, ch = HEAD_CROP
     u0, v0, v1 = (lip[0] - cx) / cw * w, (lip[2] - cy) / ch * h, (lip[3] - cy) / ch * h
-    y, x = np.mgrid[0:h, 0:w].astype(float)
+    from PIL import ImageDraw
     mid, half = (v0 + v1) / 2, (v1 - v0) / 2
-    s = np.clip(np.abs(y - mid) / (half * 1.12), 0, 1)
-    centre = u0 - w * .012 + s ** 2 * w * .016
-    m = np.clip(1.4 - np.abs(x - centre) / (w * .017 * (1 - s ** 4 * .7)), 0, 1) * (s < 1)
+    k = 3
+    layer = Image.new('L', (w * k, h * k), 0)
+    draw = ImageDraw.Draw(layer)
     rng = np.random.default_rng(1)
-    hair = np.asarray(Image.fromarray((rng.random((h, w)) * 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(1))).astype(float) / 255
-    m = np.clip(m * (.55 + hair * .75), 0, .93)[..., None]
+    for t in rng.uniform(-1, 1, 1500):  # hairs fan out from the middle and hang towards the lip (up is -x)
+        a = abs(t)
+        thick = w * .0085 * (1 - a ** 3 * .75) * min(1, .35 + a * 5)
+        root = np.array([u0 - w * .0115 + a ** 2 * w * .013 + rng.uniform(-1, 1) * thick, mid + t * half * 1.04])
+        tip = root + np.array([.8 - a * .35, np.sign(t) * (.25 + a * .9)]) * w * .0085 * rng.uniform(.6, 1.2)
+        draw.line([*(root * k), *(tip * k)], fill=int(rng.uniform(90, 215)), width=2)
+    m = np.asarray(layer.filter(ImageFilter.GaussianBlur(1)).resize((w, h), Image.LANCZOS)).astype(float)[..., None] / 255
     a = np.asarray(head).astype(float)
-    return Image.fromarray((a * (1 - m) + np.array([24, 19, 17]) * m).astype(np.uint8))
+    return Image.fromarray((a * (1 - m) + np.array([26, 20, 18]) * m).astype(np.uint8))
 
 
 def add_brows(head, brows, thick):
@@ -189,17 +199,46 @@ def add_brows(head, brows, thick):
     for line in brows:
         p = np.array([[(u - cx) / cw * w, (v - cy) / ch * h] for u, v in line])
         cum = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
-        for t in rng.random(520):
+        for t in rng.random(620):
             at = np.array([np.interp(t * cum[-1], cum, p[:, i]) for i in (0, 1)])
             a2 = np.array([np.interp(min(1, t + .06) * cum[-1], cum, p[:, i]) for i in (0, 1)])
             along = (a2 - at) / (np.hypot(*(a2 - at)) + 1e-6)
             up = np.array([-1.0, 0])  # the face lies on its side: up is -x
             half = thick * w * (.55 + .45 * min(1, t * 5)) * (1 - max(0, t - .55) / .45 * .75)
             root = at + up * rng.uniform(-1, 1) * half
-            tip = root + (along * (.6 + t * .5) + up * (.75 - t * .9)) * w * .019 * rng.uniform(.7, 1.2)
-            draw.line([*(root * k), *(tip * k)], fill=int(rng.uniform(130, 235)), width=3)
-    m = np.asarray(layer.resize((w, h), Image.LANCZOS)).astype(float)[..., None] / 255 * .92
-    return Image.fromarray((np.asarray(head).astype(float) * (1 - m) + np.array([22, 17, 15]) * m).astype(np.uint8))
+            tip = root + (along * (.6 + t * .5) + up * (.75 - t * .9)) * w * .0125 * rng.uniform(.7, 1.2)
+            draw.line([*(root * k), *(tip * k)], fill=int(rng.uniform(70, 190)), width=2)
+    m = np.asarray(layer.resize((w, h), Image.LANCZOS)).astype(float)[..., None] / 255 * .9
+    return Image.fromarray((np.asarray(head).astype(float) * (1 - m) + np.array([30, 22, 19]) * m).astype(np.uint8))
+
+
+def eye_map(seed):
+    """Brown eyes in the layout of MakeHuman's eye texture: two eyeballs seen from the front."""
+    n = 1024
+    y, x = np.mgrid[0:n, 0:n] / n
+    im = np.ones((n, n, 3)) * [.80, .74, .70]
+    rng = np.random.default_rng(seed)
+    tone = np.array([[.25, .135, .065], [.185, .095, .045], [.30, .17, .085]][seed % 3])
+    fibre = rng.random(720)
+    fibre = np.convolve(np.r_[fibre[-3:], fibre, fibre[:3]], np.ones(5) / 5, 'same')[3:-3]
+    for cx, cy in ((.29, .71), (.71, .30)):
+        d = np.hypot(x - cx, y - cy)
+        ang = ((np.arctan2(y - cy, x - cx) / (2 * np.pi) + 1) % 1 * 720).astype(int) % 720
+        ball = np.clip((.29 - d) / .02, 0, 1)[..., None]
+        white = np.array([.90, .875, .85]) - np.clip(d - .13, 0, 1)[..., None] * np.array([.35, .75, .85])
+        im = im * (1 - ball) + white * ball
+        R, P = .108, .040
+        q = np.clip((d - P) / (R - P), 0, 1)
+        shade = (.55 + .75 * np.sin(np.clip(q, 0, 1) * np.pi) ** .8) * (.72 + .56 * fibre[ang]) * (1 + .45 * np.clip((y - cy) / R, -.6, 1))  # light pools in the lower half
+        iris = tone * shade[..., None]
+        iris = iris * (1 - np.clip((q - .74) / .26, 0, 1)[..., None] * .8)  # dark ring where it meets the white
+        m = np.clip((R - d) / .009, 0, 1)[..., None]
+        im = im * (1 - m) + iris * m
+        m = np.clip((P - d) / .006, 0, 1)[..., None]
+        im = im * (1 - m) + np.array([.012, .01, .01]) * m
+        g = np.exp(-(((x - cx + .035) / .017) ** 2 + ((y - cy + .042) / .020) ** 2) ** 2)[..., None]  # window of sky
+        im = im * (1 - g) + np.array([.97, .98, 1.0]) * g
+    return Image.fromarray((np.clip(im, 0, 1) * 255).astype(np.uint8))
 
 
 def brow_lines(base, cards):
@@ -230,11 +269,11 @@ def brow_lines(base, cards):
 def build_atlas(c, path, lip, brows):
     sheet = Image.new('RGBA', ATLAS, (128, 100, 80, 255))
     head, body = skin_maps(c)
-    head = add_brows(head, brows, .013 if c['g'] else .008)
+    head = add_brows(head, brows, .0062 if c['g'] else .0040)
     if c.get('moustache'):
         head = add_moustache(head, lip)
-    parts = {'head': head, 'body': body, 'eyes': picture('eyes/materials/brown_eye.png', (512, 512)), 'hair': picture(f"hair/{c['hair']}/*diffuse*.png", (1024, 1024)),
-             'brow': picture(f"eyebrows/{c['brow']}/*.png", (512, 512)), 'lash': picture('eyelashes/eyelashes01/*.png', (512, 512))}
+    parts = {'head': head, 'body': body, 'eyes': eye_map(len(c['hair']) + int(c['skin'] * 100)), 'hair': picture(f"hair/{c['hair']}/*diffuse*.png", (1024, 1024)),
+             'lash': picture('eyelashes/eyelashes01/*.png', (512, 512))}
     if c['hair'] == 'short04' and c['age'] > .65:
         c = dict(c, grey=True)
     if c.get('outfit'):
@@ -247,12 +286,9 @@ def build_atlas(c, path, lip, brows):
     for name, im in parts.items():
         x, y, w, h = SLOT[name]
         im = im.convert('RGBA').resize((w, h), Image.LANCZOS)
-        if name == 'brow':  # full, dark brows that survive being small on screen
-            a = im.getchannel('A').filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: min(255, int(v * 1.7)))
-            im.putalpha(a)
-        elif name not in ('hair', 'lash'):
+        if name not in ('hair', 'lash'):
             im.putalpha(255)
-        if name in ('hair', 'brow', 'lash'):  # bleed colour under the transparent parts so mips don't fringe
+        if name in ('hair', 'lash'):  # bleed colour under the transparent parts so mips don't fringe
             a = np.asarray(im).astype(float)
             vis = a[..., 3] > 40
             tone = a[vis][:, :3].mean(0) if vis.any() else np.zeros(3)
@@ -265,7 +301,15 @@ def build_atlas(c, path, lip, brows):
             im = Image.fromarray(np.concatenate([rgb, a[..., 3:]], -1).astype(np.uint8), 'RGBA')
         sheet.paste(im, (x, y))
     sheet.save(path)
-    nrm = Image.new('RGB', (1024, 512), (128, 128, 255))
+    nrm = Image.new('RGB', (ATLAS[0] // 2, ATLAS[1] // 2), (128, 128, 255))
+    # Pores and creases for the face, taken from the fine detail of the skin map itself.
+    x, y, w, h = (v // 2 for v in SLOT['head'])
+    lum = head.convert('L').resize((w, h), Image.LANCZOS)
+    fine = np.asarray(lum).astype(float) - np.asarray(lum.filter(ImageFilter.GaussianBlur(3))).astype(float)
+    fine = np.clip(fine, -9, 9)
+    gy, gx = np.gradient(fine)
+    face = np.dstack([128 - np.clip(gx * 5, -40, 40), 128 + np.clip(gy * 5, -40, 40), np.full_like(gx, 250)])
+    nrm.paste(Image.fromarray(face.astype(np.uint8)), (x, y))
     f = glob.glob(os.path.join(DATA, f"clothes/{c.get('outfit')}/*_normal.png"))
     if f:
         x, y, w, h = (v // 2 for v in SLOT['outfit'])
@@ -642,7 +686,7 @@ def loose_parts(me):
 
 
 def paint(obj, fn):
-    """Vertex colours: R = upper garment / main cloth, G = lower garment, B = skin. The app dyes by these."""
+    """Vertex colours: R = upper garment / main cloth, G = lower garment, B = skin, all three = eyes. The app dyes by these."""
     layer = obj.data.color_attributes.new('Color', 'BYTE_COLOR', 'POINT')
     for v in obj.data.vertices:
         layer.data[v.index].color_srgb = (*fn(v.index), 1)
@@ -660,6 +704,15 @@ def build(name, c):
     rig = HumanService.add_builtin_rig(base, 'game_engine')
     RIG_BONES.clear()
     RIG_BONES.update(b.name for b in rig.data.bones)
+    units = glob.glob(os.path.join(os.path.dirname(sys.modules[TargetService.__module__].__file__), '..', 'data', 'targets', 'expression', 'units', 'caucasian'))[0]
+
+    def face(unit, weight):
+        return TargetService.load_target(base, os.path.join(units, unit + '.target.gz'), weight=weight, name=unit)
+    # A relaxed, friendly look: the neutral MakeHuman face reads as a frown.
+    face('mouth-corner-puller', .38)
+    for side in ('left', 'right'):
+        face(f'eyebrows-{side}-inner-up', .22)
+        face(f'eye-{side}-slit', .12)
     cut = Garments(base, rig)
 
     def wear(path, kind):
@@ -670,15 +723,36 @@ def build(name, c):
     shoes = wear(f"clothes/{c['shoes']}", 'Clothes') if c.get('shoes') else None
     garment = c.get('garment')
     extra = [('eyes', wear('eyes/high-poly', 'Eyes')), ('hair', wear(f"hair/{c['hair']}", 'Hair')), ('lash', wear('eyelashes/eyelashes01', 'Eyelashes'))]
+    # The eye model has a clear cornea over the iris; drawn solid it would black the eye out. The shader adds the shine.
+    import bmesh
+    eyes = extra[0][1].data
+    bm = bmesh.new()
+    bm.from_mesh(eyes)
+    uv = bm.loops.layers.uv.active
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(l[uv].uv.x > .85 and l[uv].uv.y < .15 for l in f.loops)], context='FACES')
+    bm.to_mesh(eyes)
+    bm.free()
     brow_cards = wear(f"eyebrows/{c['brow']}", 'Eyebrows')
     ExportService.bake_modifiers_remove_helpers(base, bake_masks=True, bake_subdiv=False, remove_helpers=True)
+    lids = None
     if base.data.shape_keys:
+        def offsets(key):
+            a, b = np.empty(len(base.data.vertices) * 3), np.empty(len(base.data.vertices) * 3)
+            key.data.foreach_get('co', a)
+            base.data.shape_keys.key_blocks[0].data.foreach_get('co', b)
+            return a - b
+        lids = sum(offsets(face(f'eye-{side}-closure', 0)) for side in ('left', 'right')) if BLINK else None
         # Freeze this person's shape (clearing the keys alone would snap back to the neutral body).
         mix = base.shape_key_add(name='mix', from_mix=True)
         co = np.empty(len(base.data.vertices) * 3)
         mix.data.foreach_get('co', co)
         base.shape_key_clear()
         base.data.vertices.foreach_set('co', co)
+        if lids is not None:
+            base.shape_key_add(name='Basis')
+            key = base.shape_key_add(name='blink')
+            key.data.foreach_set('co', co + lids)
+            key.value = 0
 
     slot = 'outfit' if not outfit else 'fabric'
     cloths = []
@@ -724,7 +798,7 @@ def build(name, c):
         remap_uv(shoes, 'shoes')
         parts.append(shoes)
     for s, ob in extra:
-        paint(ob, lambda _: (0, 0, 0))
+        paint(ob, (lambda _: (1, 1, 1)) if s == 'eyes' else (lambda _: (0, 0, 0)))  # all three = wet eye
         remap_uv(ob, s)
         parts.append(ob)
 

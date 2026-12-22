@@ -5,6 +5,7 @@ import type { Colliders } from '../world/colliders';
 import { groundHeight } from '../world/districts';
 import type { Materials } from '../world/materials';
 import type { Human } from './humans';
+import { at, decal, headlamp, pad, signalLamp } from './parts';
 import { sit, type Seat } from './seat';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -50,7 +51,8 @@ function wheel(materials: Materials) {
 /** A mudguard: an arc of thin sheet over a wheel. */
 function guard(b: MeshBuilder, axle: THREE.Vector3, from: number, to: number, color: string) {
   const r = WHEEL_R + 0.028;
-  const n = 18;
+  const n = 30;
+  const up = 1;
   const pos: number[] = [];
   const idx: number[] = [];
   for (let i = 0; i <= n; i++) {
@@ -64,12 +66,22 @@ function guard(b: MeshBuilder, axle: THREE.Vector3, from: number, to: number, co
     idx.push(p, p + 1, p + 5, p + 1, p + 6, p + 5);
     idx.push(p, p + 5, p + 1, p + 1, p + 5, p + 6); // seen from below too
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const flat = g.toNonIndexed();
-  flat.computeVertexNormals();
-  b.add(flat, color, 'paint');
+  // Smooth both faces separately (sharing vertices would cancel their normals out).
+  for (const side of [0, 1]) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx.filter((_, i) => Math.floor(i / 6) % 2 === side));
+    g.computeVertexNormals();
+    b.add(g, side === up ? color : '#1a1b1d', 'paint');
+  }
+  // Gold lines along the edges, and a stay's worth of rolled lip.
+  for (const x of [-0.021, 0.021]) {
+    const pts = Array.from({ length: 13 }, (_, i) => {
+      const a = from + ((to - from) * i) / 12;
+      return V(axle.x + x, axle.y + Math.sin(a) * (r + 0.0045), axle.z + Math.cos(a) * (r + 0.0045));
+    });
+    pipe(b, pts, 0.0013, '#d9ab3c', 'metal', 4);
+  }
 }
 
 /**
@@ -136,7 +148,16 @@ export class Bicycle {
     saddle.computeVertexNormals();
     b.add(saddle.translate(0, SADDLE.y - 0.01, SADDLE.z), '#4a2c1a', 'smooth');
     for (const s of [-1, 1]) b.add(new THREE.TorusGeometry(0.018, 0.004, 6, 12).rotateX(Math.PI / 2).translate(s * 0.05, SADDLE.y - 0.055, SADDLE.z - 0.09), '#c9ccd0', 'chrome');
-    b.add(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 14).rotateX(Math.PI / 2).translate(0, 0.62, -0.905), '#c21d17', 'lamp');
+    // Tail lamp on the mudguard, white blaze, frame pinstripes and the maker's transfer.
+    const tail = V(0, REAR.y + Math.sin(2.72) * (WHEEL_R + 0.05), REAR.z + Math.cos(2.72) * (WHEEL_R + 0.05));
+    signalLamp(b, 0.05, 0.06, at(0, tail.y, tail.z - 0.012, 0.35, Math.PI), ['#b3100c'], 0.05);
+    pad(b, 0.05, 0.11, 0.006, at(0, REAR.y + 0.03, REAR.z - WHEEL_R - 0.036, -0.08), '#eceae2', 'smooth', 0.002);
+    for (const [p, q] of [[V(0, 0.86, 0.395), V(0, 0.775, -0.215)], [V(0, 0.72, 0.44), V(0, 0.64, -0.17)]] as const) {
+      for (const s of [-1, 1]) for (const [k0, k1] of [[0.06, 0.3], [0.7, 0.94]]) b.add(limb(p.clone().lerp(q, k0).add(V(s * 0.0142, 0, 0)), p.clone().lerp(q, k1).add(V(s * 0.0142, 0, 0)), 0.0016, 0.0016, 4), '#d9ab3c', 'metal');
+    }
+    // Rod brakes run down to the back wheel; a frame pump clips under the bar.
+    for (const s of [-1, 1]) pipe(b, [V(s * 0.03, 0.66, 0.44), V(s * 0.03, 0.27, -0.02), V(s * 0.035, 0.31, -0.2)], 0.003, '#cfd2d5', 'chrome', 5);
+    b.add(limb(V(0.026, 0.62, 0.1), V(0.026, 0.59, -0.14), 0.011, 0.011, 10), '#cfd2d5', 'chrome');
     this.body.add(b.build(materials));
 
     // Fork, bars and everything that turns with them. Built in bike space, then hung on the steering axis.
@@ -151,10 +172,18 @@ export class Bicycle {
     }
     guard(f, FRONT, 0.35, 2.75, green);
     f.add(new THREE.SphereGeometry(0.032, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).translate(0.15, 1.018, 0.372), '#e3e5e8', 'chrome'); // bell
-    f.add(new THREE.CylinderGeometry(0.052, 0.034, 0.08, 18).rotateX(Math.PI / 2).translate(0, 0.86, 0.47), '#d5d8da', 'chrome');
-    f.add(new THREE.CylinderGeometry(0.046, 0.046, 0.008, 18).rotateX(Math.PI / 2).translate(0, 0.86, 0.512), '#fff6df', 'lamp');
+    // Headlamp: a chrome bullet on its own bracket above the basket, fed by a bottle dynamo on the tyre.
+    pipe(f, [V(0, 0.995, 0.36), V(0, 1.0, 0.43), V(0, 1.02, 0.475)], 0.0085, '#d5d8da', 'chrome');
+    headlamp(f, 0.056, at(0, 1.075, 0.545, 0.05));
+    pad(f, 0.018, 0.03, 0.03, at(0, 1.02, 0.485), '#cfd2d5', 'chrome', 0.006);
+    f.add(new THREE.CylinderGeometry(0.004, 0.004, 0.014, 8).translate(0, 1.141, 0.505), '#1a1b1d', 'rubber'); // switch
+    f.add(limb(V(-0.078, 0.5, 0.5), V(-0.07, 0.6, 0.485), 0.02, 0.018, 14), '#d5d8da', 'chrome');
+    f.add(limb(V(-0.07, 0.6, 0.485), V(-0.062, 0.635, 0.48), 0.011, 0.01, 12), '#2a2c2f', 'rubber');
+    pipe(f, [V(-0.078, 0.5, 0.5), V(-0.06, 0.72, 0.44), V(-0.03, 0.95, 0.4), V(-0.01, 1.03, 0.47)], 0.0024, '#141517', 'rubber', 5);
+    // Head badge.
+    decal(f, 'headBadge', 0.036, 0.036, at(0, 0.815, 0.437, -0.31));
     // Wicker basket.
-    const cane = '#a9793f';
+    const cane = '#a08254';
     const lo = 0.115;
     const hi = 0.155;
     for (let k = 0; k <= 7; k++) {
@@ -169,7 +198,7 @@ export class Bicycle {
     for (let i = 0; i < 4; i++) for (let k = 0; k < 9; k++) {
       const s = (k / 8) * 2 - 1;
       const at = (w: number, y: number) => (i === 0 ? V(s * w, y, 0.665 - w * 0.72) : i === 1 ? V(s * w, y, 0.665 + w * 0.72) : i === 2 ? V(-w, y, 0.665 + s * w * 0.72) : V(w, y, 0.665 + s * w * 0.72));
-      f.add(limb(at(lo, 0.74), at(hi, 0.94), 0.0035, 0.0035, 4), '#94682f', 'smooth');
+      f.add(limb(at(lo, 0.74), at(hi, 0.94), 0.0035, 0.0035, 4), k % 2 ? '#8a6c42' : '#9b7c4e', 'smooth');
     }
     for (let k = 0; k < 6; k++) f.add(limb(V(-lo, 0.74, 0.6 + k * 0.026), V(lo, 0.74, 0.6 + k * 0.026), 0.004, 0.004, 4), cane, 'smooth');
     const axis = V(0, 1, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), HEAD_TOP.clone().sub(HEAD_LOW).normalize()));

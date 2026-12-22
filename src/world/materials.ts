@@ -26,7 +26,13 @@ export type MatKey =
   | 'chrome'
   | 'rubber'
   | 'window'
-  | 'lamp';
+  | 'lamp'
+  | 'glow'
+  | 'lens'
+  | 'clear'
+  | 'tint'
+  | 'decals'
+  | 'canvas';
 export type Materials = Record<MatKey, THREE.Material>;
 
 /** Small deterministic PRNG so textures come out the same on every load. */
@@ -561,6 +567,180 @@ function kerbTexture() {
   });
 }
 
+/** Cells of the decal sheet as [u0, v0, u1, v1]. */
+const DECAL_PX = {
+  plateYellow: [0, 0, 512, 128],
+  plateWhite: [512, 0, 512, 128],
+  busBoard: [0, 128, 1024, 128],
+  busSide: [0, 256, 512, 128],
+  busFleet: [512, 256, 512, 128],
+  visor: [0, 384, 1024, 128],
+  autoRear: [0, 512, 1024, 128],
+  louvres: [0, 640, 256, 256],
+  headBadge: [256, 640, 256, 256],
+  grille: [512, 640, 256, 256],
+  kolam: [768, 640, 256, 256],
+  meter: [0, 896, 256, 128],
+  dial: [256, 896, 128, 128],
+  permit: [384, 896, 256, 128],
+  roundel: [640, 896, 128, 128],
+} as const;
+export type DecalName = keyof typeof DECAL_PX;
+export const DECALS = Object.fromEntries(
+  Object.entries(DECAL_PX).map(([k, [x, y, w, h]]) => [k, [(x + 1) / 1024, 1 - (y + h - 1) / 1024, (x + w - 1) / 1024, 1 - (y + 1) / 1024]]),
+) as Record<DecalName, [number, number, number, number]>;
+
+/** Lettering for vehicles. Plate numbers use district code 00, which no real vehicle has. */
+export function decalTexture() {
+  const display = '"Big Shoulders Display", Impact, sans-serif';
+  return canvasTexture(1024, (c) => {
+    c.clearRect(0, 0, 1024, 1024);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    const box = (n: DecalName, fill: string | null) => {
+      const [x, y, w, h] = DECAL_PX[n];
+      if (fill) {
+        c.fillStyle = fill;
+        c.fillRect(x, y, w, h);
+      }
+      return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+    };
+    const text = (t: string, x: number, y: number, size: number, color: string, max?: number, font = display, weight = 800) => {
+      c.fillStyle = color;
+      c.font = `${weight} ${size}px ${font}`;
+      c.fillText(t, x, y, max);
+    };
+    for (const [n, bg, no] of [['plateYellow', '#f2c21a', 'TN 00 C 0042'], ['plateWhite', '#f4f4ef', 'TN 00 K 6000']] as const) {
+      const k = box(n, bg);
+      c.strokeStyle = '#1a1a1a';
+      c.lineWidth = 6;
+      c.strokeRect(k.x + 8, k.y + 8, k.w - 16, k.h - 16);
+      text(no, k.cx, k.cy + 5, 92, '#141414', k.w - 40);
+    }
+    let k = box('busBoard', '#0b0b0c');
+    text('21G', k.x + 120, k.cy + 6, 112, '#ffb52e');
+    text('MARINA BEACH', k.x + 610, k.cy + 6, 100, '#ffb52e', 760);
+    // LED dot pitch.
+    c.fillStyle = 'rgba(0,0,0,0.42)';
+    for (let i = 0; i < 1024; i += 6) c.fillRect(i, k.y, 2, k.h);
+    for (let j = 0; j < 128; j += 6) c.fillRect(0, k.y + j, 1024, 2);
+    k = box('busSide', '#0b0b0c');
+    text('21G · MYLAPORE', k.cx, k.cy + 5, 74, '#ffb52e', 480);
+    k = box('busFleet', '#efe4c8');
+    text('CHENNAI CITY BUS', k.cx, k.cy + 5, 78, '#7a1418', 490);
+    k = box('visor', '#0f5a3c');
+    text('VANAKKAM CHENNAI', k.cx, k.cy + 5, 100, '#ffd23f', 940);
+    c.fillStyle = '#ffd23f';
+    c.fillRect(0, k.y + 4, 1024, 6);
+    c.fillRect(0, k.y + 118, 1024, 6);
+    k = box('autoRear', '#141517');
+    text('HORN PLEASE  ·  STOP AT RED', k.cx, k.cy + 5, 84, '#ffd23f', 960);
+    k = box('louvres', '#101113');
+    for (let j = 0; j < 7; j++) {
+      const y = k.y + 18 + j * 34;
+      const g = c.createLinearGradient(0, y, 0, y + 24);
+      g.addColorStop(0, '#4a4d50');
+      g.addColorStop(0.35, '#1a1b1d');
+      g.addColorStop(1, '#050506');
+      c.fillStyle = g;
+      c.fillRect(k.x + 14, y, k.w - 28, 24);
+    }
+    k = box('headBadge', null);
+    c.fillStyle = '#c79a2b';
+    c.beginPath();
+    c.moveTo(k.cx - 90, k.y + 20);
+    c.lineTo(k.cx + 90, k.y + 20);
+    c.lineTo(k.cx + 78, k.y + 160);
+    c.quadraticCurveTo(k.cx, k.y + 262, k.cx - 78, k.y + 160);
+    c.fill();
+    c.lineWidth = 9;
+    c.strokeStyle = '#5b1212';
+    c.stroke();
+    text('NAMMA', k.cx, k.y + 72, 50, '#5b1212');
+    text('CYCLE', k.cx, k.y + 126, 50, '#5b1212');
+    c.beginPath();
+    c.arc(k.cx, k.y + 184, 18, 0, 7);
+    c.stroke();
+    k = box('grille', '#0a0b0c');
+    c.strokeStyle = '#34373a';
+    c.lineWidth = 7;
+    for (let j = 0; j < 9; j++) for (let i = 0; i < 9; i++) {
+      const x = k.x + i * 32 + (j % 2) * 16;
+      const y = k.y + j * 32;
+      if (x > k.x + 236 || y > k.y + 236) continue;
+      c.strokeRect(x + 5, y + 5, 20, 20);
+    }
+    k = box('kolam', null);
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 11;
+    for (let i = 0; i < 8; i++) {
+      c.save();
+      c.translate(k.cx, k.cy);
+      c.rotate((i * Math.PI) / 4);
+      c.beginPath();
+      c.ellipse(0, -62, 25, 48, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
+    k = box('meter', '#16181a');
+    c.fillStyle = '#062b12';
+    c.fillRect(k.x + 18, k.y + 14, 220, 70);
+    text('25.00', k.cx, k.y + 52, 66, '#3dff7a');
+    text('FOR HIRE', k.cx, k.y + 107, 28, '#ff5548');
+    k = box('dial', null);
+    c.fillStyle = '#0d0e10';
+    c.beginPath();
+    c.arc(k.cx, k.cy, 62, 0, 7);
+    c.fill();
+    c.strokeStyle = '#f2f2f2';
+    c.lineWidth = 4;
+    for (let i = 0; i <= 10; i++) {
+      const a = Math.PI * (0.75 + (i / 10) * 1.5);
+      c.beginPath();
+      c.moveTo(k.cx + Math.cos(a) * 44, k.cy + Math.sin(a) * 44);
+      c.lineTo(k.cx + Math.cos(a) * 55, k.cy + Math.sin(a) * 55);
+      c.stroke();
+    }
+    c.strokeStyle = '#ff4a3a';
+    c.beginPath();
+    c.moveTo(k.cx, k.cy);
+    c.lineTo(k.cx - 30, k.cy + 14);
+    c.stroke();
+    k = box('permit', '#f4f4ef');
+    text('CHENNAI', k.cx, k.y + 44, 54, '#141414');
+    text('CITY PERMIT', k.cx, k.y + 96, 40, '#a0181b');
+    k = box('roundel', null);
+    c.fillStyle = '#e8eaec';
+    c.beginPath();
+    c.arc(k.cx, k.cy, 60, 0, 7);
+    c.fill();
+    c.fillStyle = '#16335c';
+    c.beginPath();
+    c.arc(k.cx, k.cy, 48, 0, 7);
+    c.fill();
+    text('C', k.cx, k.cy + 5, 78, '#e8eaec');
+  });
+}
+
+/** Vertical flutes of an old headlamp glass, mostly clear. */
+function lensTexture() {
+  return canvasTexture(256, (c, s) => {
+    c.fillStyle = 'rgba(235,242,246,0.2)';
+    c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 16; i++) {
+      const g = c.createLinearGradient((i * s) / 16, 0, ((i + 1) * s) / 16, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0.42)');
+      g.addColorStop(0.3, 'rgba(255,255,255,0.04)');
+      g.addColorStop(0.8, 'rgba(90,105,115,0.12)');
+      g.addColorStop(1, 'rgba(60,75,85,0.36)');
+      c.fillStyle = g;
+      c.fillRect((i * s) / 16, 0, s / 16, s);
+    }
+    c.fillStyle = 'rgba(255,255,255,0.22)';
+    c.fillRect(0, s * 0.62, s, 5);
+  });
+}
+
 /** Lamps glow in their own colour (three's emissive ignores vertex colours). */
 function glowing(mat: THREE.MeshStandardMaterial) {
   mat.onBeforeCompile = (shader) => {
@@ -599,6 +779,13 @@ export function createMaterials(surfaces: Surfaces): Materials {
     chrome: std({ vertexColors: true, roughness: 0.16, metalness: 1 }),
     rubber: std({ vertexColors: true, roughness: 0.88 }),
     window: std({ vertexColors: true, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.3 }),
+    // Things that are switched on: bulbs. `lamps` in the app raises this with the headlamp switch.
+    glow: glowing(std({ vertexColors: true, roughness: 0.4, emissive: '#ffffff', emissiveIntensity: 2.5 })),
+    lens: std({ vertexColors: true, map: lensTexture(), transparent: true, depthWrite: false, roughness: 0.06, envMapIntensity: 1.5 }),
+    clear: std({ vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.04, metalness: 0.1, envMapIntensity: 1.6, side: THREE.DoubleSide }),
+    tint: std({ vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false, roughness: 0.04, metalness: 0.3, envMapIntensity: 1.4 }),
+    decals: std({ vertexColors: true, roughness: 0.5, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    canvas: std({ vertexColors: true, roughness: 0.82, envMapIntensity: 0.7 }),
     lamp: glowing(std({ vertexColors: true, roughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0.6 })),
   };
 }

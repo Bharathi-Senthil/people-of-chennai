@@ -65,7 +65,7 @@ export class MeshBuilder {
       list.forEach((g) => g.dispose());
       if (!merged) continue;
       const mesh = new THREE.Mesh(merged, materials[key]);
-      mesh.castShadow = shadows;
+      mesh.castShadow = shadows && !(materials[key] as THREE.Material).transparent;
       mesh.receiveShadow = true;
       mesh.name = key;
       group.add(mesh);

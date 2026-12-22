@@ -63,7 +63,7 @@ export class HumanLibrary {
 }
 
 /**
- * Vertex colours are dye masks: red = upper garment, green = lower, blue = skin. The dye only
+ * Vertex colours are dye masks: red = upper garment, green = lower, blue = skin, all three = eyes. The dye only
  * takes on grey cloth, so gold borders, prints and denim come through untouched.
  */
 function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
@@ -75,7 +75,8 @@ function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
     mat.depthWrite = true;
     mat.alphaToCoverage = true;
     mat.side = THREE.DoubleSide;
-    mat.roughness = 0.42;
+    mat.roughness = 0.62;
+    mat.envMapIntensity = 0.55;
     mat.vertexColors = false;
     return mat;
   }
@@ -95,7 +96,8 @@ function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
         '#include <color_fragment>',
         /* glsl */ `
         {
-          vec3 k = vColor.rgb;
+          float eye = step(0.9, min(vColor.r, min(vColor.g, vColor.b)));
+          vec3 k = vColor.rgb * (1.0 - eye);
           float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
           float lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
           float grey = 1.0 - smoothstep(0.12, 0.35, (hi - lo) / (hi + 0.02));
@@ -103,7 +105,20 @@ function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
           diffuseColor.rgb *= mix(vec3(1.0), dyeSkin, k.b);
         }`,
       )
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 0.52, vColor.b);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 0.5, vColor.b);\nfloat wet = step(0.9, min(vColor.r, min(vColor.g, vColor.b)));\nroughnessFactor = mix(roughnessFactor, 0.06, wet);\nfloat flesh = vColor.b * (1.0 - wet);')
+      // Light bleeds through skin: the edge of a shadow glows red instead of going grey.
+      .replace(
+        '#include <lights_fragment_end>',
+        /* glsl */ `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+        {
+          float nl = dot(normal, directionalLights[0].direction);
+          float bleed = smoothstep(-0.35, 0.05, nl) * smoothstep(0.5, 0.0, nl);
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.28, 0.16) * directionalLights[0].color * bleed * 0.045 * flesh;
+          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.06, 0.99, 0.95), flesh);
+        }
+        #endif`,
+      );
   };
   mat.customProgramCacheKey = () => 'dyed-person';
   return mat;
@@ -134,6 +149,9 @@ export class Human {
   private running = 0;
   private waving = 0;
   private waveLeft = 0;
+  /** The mesh with eyelids, and when they next close. */
+  private lids?: THREE.SkinnedMesh;
+  private blinkIn = 1 + Math.random() * 4;
 
   constructor(gltf: GLTF, look: HumanLook) {
     const model = SkeletonUtils.clone(gltf.scene);
@@ -158,6 +176,7 @@ export class Human {
       const far = meshName(mesh).endsWith('_far');
       (far ? this.far : this.near).push(mesh);
       mesh.visible = !far;
+      if (mesh.morphTargetInfluences?.length) this.lids = mesh;
     });
     this.root.add(model);
     this.height = 1.7;
@@ -201,6 +220,12 @@ export class Human {
    * steps advance with the distance covered, so feet stay (all but) planted at any pace.
    */
   update(dt: number, speed: number) {
+    if (this.lids?.visible) {
+      // A blink takes about a sixth of a second; sometimes two come together.
+      this.blinkIn -= dt;
+      if (this.blinkIn < -0.16) this.blinkIn = Math.random() < 0.15 ? 0.12 : 1.8 + Math.random() * 4.5;
+      this.lids.morphTargetInfluences![0] = this.blinkIn < 0 ? Math.sin((Math.min(0.16, -this.blinkIn) / 0.16) * Math.PI) ** 0.7 : 0;
+    }
     const k = 1 - Math.exp(-dt * 9);
     const moving = THREE.MathUtils.smoothstep(speed, 0.05, 0.7);
     const running = THREE.MathUtils.smoothstep(speed, RUN_FROM, RUN_FULL);
