@@ -177,3 +177,29 @@ export function limb(a: THREE.Vector3, b: THREE.Vector3, ra: number, rb: number,
   g.translate(a.x, a.y, a.z);
   return g;
 }
+
+/** A smooth skin over elliptical rings [z, y, half width, half height]; `square` < 1 makes them boxier. */
+export function loft(rings: Array<[z: number, y: number, rx: number, ry: number]>, seg = 18, square = 0.75): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (const [z, y, rx, ry] of rings) {
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      pos.push(Math.sign(c) * Math.abs(c) ** square * rx, y + Math.sign(s) * Math.abs(s) ** square * ry, z);
+    }
+  }
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let i = 0; i < seg; i++) {
+      const p = r * seg + i;
+      const q = r * seg + ((i + 1) % seg);
+      idx.push(p, q, p + seg, q, q + seg, p + seg);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}

@@ -1,131 +1,237 @@
 import * as THREE from 'three';
-import { BEACH_HALF_Z, CITY_MAX, CITY_MIN, GRID, roadCenter } from '../config';
+import { BEACH_HALF_Z, CELL, CITY_MAX, CITY_MIN, GRID, ROAD, roadCenter } from '../config';
 import { Rng } from '../core/rng';
-import { MeshBuilder, boxAt, cylAt } from '../world/builder';
+import { MeshBuilder, limb, loft } from '../world/builder';
 import type { Materials } from '../world/materials';
+import type { Signals } from '../world/signals';
+import type { HumanLibrary, HumanLook, ModelId } from './humans';
+import { Fleet, type Kind } from './vehicles';
 
-type Kind = 'auto' | 'bus' | 'car' | 'scooter';
+const TOP: Record<Kind, number> = { auto: 7.5, bus: 7, car: 9.5, hatch: 9, scooter: 8.5 };
+const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, scooter: 2.2 };
+/** How far a vehicle's nose stops before the middle of a junction: behind the zebra crossing. */
+const STOP = ROAD / 2 + 3.3;
 
-/** Builds one vehicle facing +Z as a single merged mesh. */
-function buildVehicle(kind: Kind, rng: Rng, materials: Materials): THREE.Group {
-  const b = new MeshBuilder();
-  const wheel = (x: number, z: number, r = 0.32) => {
-    const g = new THREE.CylinderGeometry(r, r, 0.22, 10).rotateZ(Math.PI / 2).translate(x, r, z);
-    b.add(g, '#1A1A1A');
-  };
-  switch (kind) {
-    case 'auto': {
-      // Chennai auto: yellow body, black canvas hood, three wheels.
-      b.add(boxAt(1.35, 0.75, 2.3, 0, 0.3, -0.1), '#F7C600');
-      b.add(boxAt(1.0, 0.55, 0.5, 0, 0.3, 1.2), '#F7C600');
-      b.add(boxAt(1.4, 0.95, 1.9, 0, 1.05, -0.25), '#1D1D1D');
-      b.add(boxAt(1.25, 0.6, 0.06, 0, 1.15, 0.72), '#9CC9E0');
-      b.add(boxAt(1.42, 0.08, 2.0, 0, 2.0, -0.25), '#1D1D1D');
-      b.add(boxAt(1.36, 0.14, 2.32, 0, 0.62, -0.1), '#2E7D32'); // stripe
-      wheel(-0.62, -0.8);
-      wheel(0.62, -0.8);
-      wheel(0, 1.25, 0.28);
-      break;
-    }
-    case 'bus': {
-      const body = rng.pick(['#C0392B', '#2364AA', '#1B998B']);
-      b.add(boxAt(2.5, 2.7, 10.5, 0, 0.45, 0), body);
-      b.add(boxAt(2.52, 0.9, 9.6, 0, 1.75, -0.2), '#2C3E50');
-      b.add(boxAt(2.4, 1.0, 0.06, 0, 1.6, 5.26), '#9CC9E0');
-      b.add(boxAt(2.52, 0.25, 10.52, 0, 2.95, 0), '#F1E9DA');
-      b.add(boxAt(2.3, 0.2, 9.5, 0, 3.15, 0), '#DDD5C5');
-      for (const z of [-3.6, 3.6]) {
-        wheel(-1.2, z, 0.5);
-        wheel(1.2, z, 0.5);
-      }
-      break;
-    }
-    case 'car': {
-      const paint = rng.pick(['#FFFFFF', '#C0C0C0', '#B22222', '#1E3A5F', '#2F2F2F', '#D9D2C5']);
-      b.add(boxAt(1.7, 0.7, 3.9, 0, 0.3, 0), paint);
-      b.add(boxAt(1.5, 0.6, 2.0, 0, 1.0, -0.25), paint);
-      b.add(boxAt(1.52, 0.45, 1.6, 0, 1.05, -0.2), '#33475B');
-      for (const z of [-1.25, 1.25]) {
-        wheel(-0.82, z);
-        wheel(0.82, z);
-      }
-      break;
-    }
-    case 'scooter': {
-      b.add(boxAt(0.4, 0.5, 1.5, 0, 0.3, 0), rng.pick(['#E63946', '#3A86FF', '#F1FAEE', '#FFBE0B']));
-      b.add(boxAt(0.12, 0.7, 0.12, 0, 0.7, 0.6), '#444');
-      b.add(boxAt(0.6, 0.06, 0.06, 0, 1.4, 0.6), '#444');
-      // Rider.
-      b.add(boxAt(0.42, 0.62, 0.28, 0, 0.95, -0.15), rng.pick(['#2A9D8F', '#F4A261', '#264653', '#F1FAEE']));
-      b.add(boxAt(0.34, 0.36, 0.34, 0, 1.6, -0.12), '#8D5524');
-      b.add(boxAt(0.4, 0.22, 0.4, 0, 1.86, -0.12), rng.pick(['#111', '#E63946', '#F5F5F5']));
-      wheel(0, -0.6, 0.25);
-      wheel(0, 0.6, 0.25);
-      break;
-    }
-  }
-  const g = b.build(materials);
-  g.name = kind;
-  return g;
-}
+const DRIVERS: HumanLook[] = [{ model: 'm-casual' }, { model: 'm-veshti', top: '#b9a071' }];
+const PASSENGERS: HumanLook[] = [{ model: 'w-tee', top: '#7a3f8f' }, { model: 'm-shirt' }];
+const RIDERS: HumanLook[] = [{ model: 'm-tee', top: '#2f6f8f' }, { model: 'm-shirt' }, { model: 'w-tee', top: '#b8433a' }];
+const PILLION: HumanLook[] = [{ model: 'm-tee', top: '#c9c2ae' }];
 
 interface Vehicle {
-  obj: THREE.Group;
+  kind: Kind;
+  index: number;
   axis: 'x' | 'z';
   dir: 1 | -1;
+  /** Index of the road it is on. */
+  road: number;
   lane: number;
+  /** Distance travelled along its road in its own direction. */
   s: number;
-  speed: number;
+  v: number;
+  a: number;
+  top: number;
   min: number;
   max: number;
+  spin: number;
+  pitch: number;
+  phase: number;
+}
+
+/** Someone or something on the road that drivers must not hit. */
+export interface Obstacle {
+  x: number;
+  z: number;
 }
 
 /**
- * Vehicles drive on the left (as in India) along every road, wrapping at the
- * city edge. No intersection logic yet: it is ambient life, not a simulation.
+ * Drivers keep left, hold a safe gap to whoever is ahead (the Intelligent Driver Model), stop at
+ * red lights and brake for people. Bodies pitch on their springs as they speed up and slow down.
  */
 export class Traffic {
   readonly group = new THREE.Group();
+  /** Models the library must have loaded first. */
+  static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION].map((l) => l.model);
   private vehicles: Vehicle[] = [];
+  private lanes = new Map<string, Vehicle[]>();
+  private fleets = new Map<Kind, Fleet>();
 
-  constructor(seed: number, materials: Materials) {
+  constructor(seed: number, materials: Materials, lib: HumanLibrary, private signals: Signals, density = 1) {
     const rng = new Rng(seed);
     this.group.name = 'traffic';
-    const kinds: Kind[] = ['auto', 'auto', 'auto', 'car', 'car', 'scooter', 'scooter', 'bus'];
+    const kinds: Kind[] = ['auto', 'auto', 'auto', 'car', 'hatch', 'hatch', 'scooter', 'scooter', 'scooter', 'bus'];
+    const counts = new Map<Kind, number>();
+    const spawn = (axis: 'x' | 'z', dir: 1 | -1, road: number, min: number, max: number, at: number) => {
+      const kind = rng.pick(kinds);
+      const index = counts.get(kind) ?? 0;
+      counts.set(kind, index + 1);
+      const offset = kind === 'scooter' ? 3.5 : 2.4;
+      const lane = roadCenter(road) + (axis === 'x' ? -dir : dir) * offset;
+      this.vehicles.push({
+        kind, index, axis, dir, road, lane, s: at, v: 0, a: 0, top: TOP[kind] * rng.range(0.82, 1.1),
+        min, max, spin: 0, pitch: 0, phase: rng.next() * 10,
+      });
+    };
     for (let i = 0; i <= GRID; i++) {
       for (const axis of ['x', 'z'] as const) {
-        const count = rng.int(1, 3);
-        for (let k = 0; k < count; k++) {
-          const kind = rng.pick(kinds);
-          const dir: 1 | -1 = rng.chance(0.5) ? 1 : -1;
-          this.spawn(kind, axis, dir, roadCenter(i), CITY_MIN - 10, CITY_MAX + 10, rng, materials);
+        const beach = axis === 'z' && i === GRID;
+        const lo = beach ? -BEACH_HALF_Z : CITY_MIN - 14;
+        const hi = beach ? BEACH_HALF_Z : CITY_MAX + (axis === 'x' ? -4 : 14);
+        for (const dir of [1, -1] as const) {
+          const n = Math.max(1, Math.round((beach ? 5 : rng.range(1.2, 3.2)) * density));
+          const span = hi - lo;
+          for (let k = 0; k < n; k++) {
+            const at = (dir > 0 ? lo : -hi) + ((k + rng.range(0.1, 0.6)) / n) * span;
+            spawn(axis, dir, i, dir > 0 ? lo : -hi, dir > 0 ? hi : -lo, at);
+          }
         }
       }
     }
-    // Beach road is busier.
-    for (let k = 0; k < 6; k++) {
-      this.spawn(rng.pick(kinds), 'z', rng.chance(0.5) ? 1 : -1, roadCenter(GRID), -BEACH_HALF_Z, BEACH_HALF_Z, rng, materials);
-    }
-  }
-
-  private spawn(kind: Kind, axis: 'x' | 'z', dir: 1 | -1, center: number, min: number, max: number, rng: Rng, materials: Materials) {
-    const obj = buildVehicle(kind, rng, materials);
-    // Driving on the left: offset to the left of the travel direction.
-    const laneOffset = kind === 'scooter' ? 3.6 : 2.4;
-    const lane = center + (axis === 'x' ? -dir * laneOffset : dir * laneOffset);
-    const speed = { auto: 7, bus: 6, car: 9, scooter: 8 }[kind] * rng.range(0.8, 1.2);
-    obj.rotation.y = axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI;
-    this.vehicles.push({ obj, axis, dir, lane, s: rng.range(min, max), speed, min, max });
-    this.group.add(obj);
-  }
-
-  update(dt: number) {
     for (const v of this.vehicles) {
-      v.s += v.dir * v.speed * dt;
+      const key = `${v.axis}${v.road}${v.dir}`;
+      if (!this.lanes.has(key)) this.lanes.set(key, []);
+      this.lanes.get(key)!.push(v);
+    }
+    for (const [kind, n] of counts) {
+      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : [];
+      const f = new Fleet(kind, n, materials, rng, lib, looks);
+      this.fleets.set(kind, f);
+      this.group.add(f.group);
+    }
+    this.update(0, [], null);
+  }
+
+  /** Free road ahead of a vehicle (bumper to obstacle) and how fast that obstacle moves away. */
+  private ahead(v: Vehicle, lane: Vehicle[], people: Obstacle[]): [number, number] {
+    const nose = this.fleets.get(v.kind)!.length / 2;
+    let gap = 200;
+    let speed = v.top;
+    for (const o of lane) {
+      if (o === v) continue;
+      // Scooters slip past on the left of wider vehicles, but not past each other.
+      if ((v.kind === 'scooter') !== (o.kind === 'scooter') && o.kind !== 'bus' && v.kind !== 'bus') continue;
+      const d = o.s - v.s;
+      if (d <= 0) continue;
+      const g = d - nose - this.fleets.get(o.kind)!.length / 2;
+      if (g < gap) {
+        gap = g;
+        speed = o.v;
+      }
+    }
+    // The next junction's signal. Coordinates along the road, in travel direction.
+    const pos = v.s * v.dir;
+    const first = roadCenter(0);
+    for (let k = 0; k <= GRID; k++) {
+      const c = first + k * CELL;
+      const d = (c - pos) * v.dir - STOP - nose;
+      if (d < -0.6 || d > 60) continue;
+      const light = v.axis === 'x' ? this.signals.state(k, v.road, 'x') : this.signals.state(v.road, k, 'z');
+      // On amber, stop only if there is room to do it gently.
+      if (light === 'red' || (light === 'amber' && d > (v.v * v.v) / 6)) {
+        if (d < gap) {
+          gap = Math.max(d, 0.05);
+          speed = 0;
+        }
+      }
+    }
+    for (const p of people) {
+      const along = (v.axis === 'x' ? p.x : p.z) * v.dir - v.s;
+      const across = Math.abs((v.axis === 'x' ? p.z : p.x) - v.lane);
+      const g = along - nose - 0.8;
+      if (across < (v.kind === 'bus' ? 1.9 : v.kind === 'scooter' ? 0.9 : 1.5) && along > 0 && g < gap) {
+        gap = Math.max(g, 0.05);
+        speed = 0;
+      }
+    }
+    return [gap, speed];
+  }
+
+  private base = new THREE.Matrix4();
+  private body = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private e = new THREE.Euler();
+  private p = new THREE.Vector3();
+  private one = new THREE.Vector3();
+  private view = new THREE.Matrix4();
+  private frustum = new THREE.Frustum();
+  private ball = new THREE.Sphere(new THREE.Vector3(), 9);
+
+  /** Would the camera notice a vehicle here? Nearby ones always count: their shadows may show. */
+  private seen(camera: THREE.Camera | null) {
+    if (!camera) return true;
+    const d = this.p.distanceTo(camera.position);
+    if (d < 35) return true;
+    this.ball.center.copy(this.p);
+    return d < 230 && this.frustum.intersectsSphere(this.ball);
+  }
+
+  update(dt: number, people: Obstacle[], camera: THREE.Camera | null) {
+    if (camera) this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const f of this.fleets.values()) f.begin();
+    for (const lane of this.lanes.values()) {
+      for (const v of lane) {
+        const [gap, lead] = this.ahead(v, lane, people);
+        const pull = PULL[v.kind];
+        const want = 1.6 + Math.max(0, v.v * 1.0 + (v.v * (v.v - lead)) / (2 * Math.sqrt(pull * 2.6)));
+        const a = THREE.MathUtils.clamp(pull * (1 - (v.v / v.top) ** 4 - (want / Math.max(gap, 0.1)) ** 2), -7, pull);
+        // Nobody stamps on a pedal instantly: ease the acceleration itself.
+        v.a = THREE.MathUtils.damp(v.a, a, a < -3 ? 14 : 6, dt);
+        v.v = Math.max(0, v.v + v.a * dt);
+        if (v.v < 0.02 && a < 0) v.a = v.v = 0;
+      }
+    }
+    for (const v of this.vehicles) {
+      const step = v.v * dt;
+      v.s += step;
+      v.spin += step;
       if (v.s > v.max) v.s = v.min;
-      if (v.s < v.min) v.s = v.max;
-      if (v.axis === 'x') v.obj.position.set(v.s, 0, v.lane);
-      else v.obj.position.set(v.lane, 0, v.s);
+      const soft = v.kind === 'bus' ? 0.006 : v.kind === 'scooter' ? 0.004 : 0.011;
+      v.pitch = THREE.MathUtils.damp(v.pitch, -v.a * soft, 5, dt);
+      v.phase += dt;
+    }
+    const eye = camera?.position;
+    const near = (v: Vehicle) => {
+      if (!eye) return true;
+      const at = v.s * v.dir;
+      return Math.hypot((v.axis === 'x' ? at : v.lane) - eye.x, (v.axis === 'x' ? v.lane : at) - eye.z) < 48;
+    };
+    for (const v of this.vehicles) if (near(v)) this.draw(v, camera);
+    for (const f of this.fleets.values()) f.endNear();
+    for (const v of this.vehicles) if (!near(v)) this.draw(v, camera);
+    for (const f of this.fleets.values()) f.commit();
+  }
+
+  private draw(v: Vehicle, camera: THREE.Camera | null) {
+    const shake = Math.min(1, v.v / 5);
+    // Road roughness, and an auto's engine at idle.
+    const bounce = (Math.sin(v.s * 1.9 + v.phase) * 0.006 + Math.sin(v.s * 0.7) * 0.008) * shake + (v.kind === 'auto' && v.v < 0.5 ? Math.sin(v.phase * 60) * 0.0012 : 0);
+    const at = v.s * v.dir;
+    const yaw = v.axis === 'x' ? (v.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : v.dir > 0 ? 0 : Math.PI;
+    this.p.set(v.axis === 'x' ? at : v.lane, 0, v.axis === 'x' ? v.lane : at);
+    if (!this.seen(camera)) return;
+    // Vehicles grow out of the haze at the edge of town rather than popping in.
+    this.one.setScalar(THREE.MathUtils.clamp(Math.min(v.s - v.min, v.max - v.s) / 5, 0.001, 1));
+    this.base.compose(this.p, this.q.setFromEuler(this.e.set(0, yaw, 0, 'YXZ')), this.one);
+    this.p.y = bounce;
+    this.body.compose(this.p, this.q.setFromEuler(this.e.set(v.pitch, yaw, Math.sin(v.s * 0.9 + v.phase) * 0.006 * shake, 'YXZ')), this.one);
+    this.fleets.get(v.kind)!.add(v.index, this.base, this.body, v.spin);
+  }
+
+  /** Pushes a walker or cyclist out of vehicles. */
+  resolve(pos: { x: number; z: number }, r: number) {
+    for (const v of this.vehicles) {
+      const at = v.s * v.dir;
+      const hl = this.fleets.get(v.kind)!.length / 2 + r;
+      const hw = (v.kind === 'bus' ? 1.25 : v.kind === 'scooter' ? 0.3 : v.kind === 'auto' ? 0.66 : 0.85) + r;
+      const along = (v.axis === 'x' ? pos.x : pos.z) - at;
+      const across = (v.axis === 'x' ? pos.z : pos.x) - v.lane;
+      if (Math.abs(along) >= hl || Math.abs(across) >= hw) continue;
+      const da = hl - Math.abs(along);
+      const dc = hw - Math.abs(across);
+      if (dc <= da) {
+        if (v.axis === 'x') pos.z += Math.sign(across || 1) * dc;
+        else pos.x += Math.sign(across || 1) * dc;
+      } else if (v.axis === 'x') pos.x += Math.sign(along) * da;
+      else pos.z += Math.sign(along) * da;
     }
   }
 }
@@ -133,49 +239,84 @@ export class Traffic {
 /** Cows that amble about and stop to think, as cows on Chennai streets do. */
 export class Cows {
   readonly group = new THREE.Group();
-  private cows: Array<{ obj: THREE.Group; target: THREE.Vector2; wait: number; home: THREE.Vector2 }> = [];
+  private cows: Array<{ obj: THREE.Group; legs: THREE.Object3D[]; head: THREE.Object3D; target: THREE.Vector2; wait: number; home: THREE.Vector2; speed: number; step: number }> = [];
   private rng: Rng;
 
   constructor(seed: number, materials: Materials, homes: Array<[number, number]>) {
     this.rng = new Rng(seed);
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const blob = (x: number, y: number, z: number, rx: number, ry: number, rz: number) => new THREE.SphereGeometry(1, 20, 14).scale(rx, ry, rz).translate(x, y, z);
     for (const [x, z] of homes) {
+      const coat = this.rng.pick(['#e9e2d4', '#d8cbb4', '#8a5a3a', '#b98f66']);
+      const dark = new THREE.Color(coat).multiplyScalar(0.72).getStyle();
+      const obj = new THREE.Group();
       const b = new MeshBuilder();
-      const coat = this.rng.pick(['#F2EEE6', '#E8E1D3', '#CBB89A']);
-      b.add(boxAt(0.8, 0.8, 1.7, 0, 0.75, 0), coat);
-      b.add(boxAt(0.5, 0.5, 0.6, 0, 1.25, 1.05), coat);
-      b.add(boxAt(0.3, 0.24, 0.2, 0, 1.2, 1.42), '#D9A5A0');
-      b.add(cylAt(0.03, 0.06, 0.4, -0.2, 1.65, 0.95, 5), '#6B5B4B');
-      b.add(cylAt(0.03, 0.06, 0.4, 0.2, 1.65, 0.95, 5), '#6B5B4B');
-      b.add(boxAt(0.32, 0.3, 0.4, 0, 1.45, 0.5), coat); // hump
-      for (const [lx, lz] of [[-0.28, -0.6], [0.28, -0.6], [-0.28, 0.6], [0.28, 0.6]]) b.add(boxAt(0.16, 0.75, 0.16, lx, 0, lz), coat);
-      const obj = b.build(materials);
+      // One skin from rump to throat: high hips, deep belly, hump over the shoulders.
+      b.add(loft([
+        [-0.86, 1.12, 0.02, 0.03], [-0.83, 1.12, 0.12, 0.17], [-0.74, 1.1, 0.22, 0.27], [-0.55, 1.07, 0.27, 0.31], [-0.3, 1.02, 0.29, 0.33],
+        [0.0, 1.0, 0.31, 0.35], [0.25, 1.02, 0.29, 0.35], [0.42, 1.08, 0.26, 0.38], [0.55, 1.11, 0.23, 0.36], [0.68, 1.13, 0.17, 0.29],
+        [0.82, 1.22, 0.125, 0.21], [0.95, 1.34, 0.105, 0.165], [1.06, 1.42, 0.1, 0.14], [1.1, 1.43, 0.04, 0.05],
+      ], 24, 0.92), coat, 'smooth');
+      b.add(blob(0, 1.42, 0.44, 0.1, 0.16, 0.2), coat, 'smooth'); // hump
+      b.add(blob(0, 0.95, 0.76, 0.03, 0.22, 0.17), coat, 'smooth'); // dewlap
+      for (const s of [-1, 1]) b.add(blob(s * 0.17, 1.0, 0.45, 0.13, 0.26, 0.17), coat, 'smooth').add(blob(s * 0.17, 1.02, -0.58, 0.15, 0.28, 0.21), coat, 'smooth');
+      b.add(limb(V(0, 1.22, -0.8), V(0, 0.6, -0.9), 0.025, 0.016, 8), dark, 'smooth').add(blob(0, 0.52, -0.9, 0.04, 0.1, 0.04), '#2a211b', 'smooth');
+      obj.add(b.build(materials));
+      const head = new THREE.Group();
+      head.position.set(0, 1.44, 1.0);
+      const h = new MeshBuilder();
+      h.add(blob(0, 0, 0.08, 0.12, 0.13, 0.16), coat, 'smooth').add(limb(V(0, -0.01, 0.12), V(0, -0.15, 0.38), 0.105, 0.075, 14), coat, 'smooth');
+      h.add(blob(0, -0.16, 0.39, 0.08, 0.07, 0.06), '#4a3a33', 'smooth');
+      for (const s of [-1, 1]) {
+        h.add(limb(V(s * 0.07, 0.1, 0.03), V(s * 0.13, 0.27, 0.0), 0.028, 0.02, 8), '#5b4c3e', 'smooth').add(limb(V(s * 0.13, 0.27, 0), V(s * 0.09, 0.42, 0.04), 0.02, 0.006, 8), '#4a3d31', 'smooth');
+        h.add(blob(s * 0.2, 0.02, 0.02, 0.1, 0.035, 0.05), dark, 'smooth').add(blob(s * 0.1, 0.02, 0.17, 0.02, 0.022, 0.022), '#100c0a', 'chrome');
+      }
+      head.add(h.build(materials));
+      obj.add(head);
+      const legs = ([[0.19, 0.5], [-0.19, 0.5], [0.19, -0.55], [-0.19, -0.55]] as const).map(([lx, lz]) => {
+        const g = new THREE.Group();
+        g.position.set(lx, 0.88, lz);
+        const l = new MeshBuilder();
+        l.add(limb(V(0, 0.06, 0), V(0, -0.4, lz > 0 ? 0.0 : -0.05), 0.12, 0.06, 12), coat, 'smooth').add(limb(V(0, -0.4, lz > 0 ? 0 : -0.05), V(0, -0.8, 0), 0.055, 0.045, 10), coat, 'smooth');
+        l.add(limb(V(0, -0.79, 0), V(0, -0.88, 0.02), 0.05, 0.065, 10), '#2b231d', 'smooth');
+        g.add(l.build(materials));
+        obj.add(g);
+        return g;
+      });
       obj.position.set(x, 0.25, z);
       this.group.add(obj);
       const home = new THREE.Vector2(x, z);
-      this.cows.push({ obj, target: home.clone(), wait: this.rng.range(1, 6), home });
+      this.cows.push({ obj, legs, head, target: home.clone(), wait: this.rng.range(1, 6), home, speed: 0, step: 0 });
     }
   }
 
-  update(dt: number) {
-    for (const c of this.cows) {
-      if (c.wait > 0) {
-        c.wait -= dt;
-        if (c.wait <= 0) c.target.set(c.home.x + this.rng.range(-6, 6), c.home.y + this.rng.range(-6, 6));
-        continue;
-      }
+  /** For drivers to look out for. */
+  get positions() {
+    return this.cows.map((c) => ({ x: c.obj.position.x, z: c.obj.position.z }));
+  }
+
+  update(dt: number, t: number) {
+    this.cows.forEach((c, i) => {
       const p = c.obj.position;
       const dx = c.target.x - p.x;
       const dz = c.target.y - p.z;
       const d = Math.hypot(dx, dz);
-      if (d < 0.2) {
-        c.wait = this.rng.range(4, 12);
-        continue;
+      if (c.wait > 0) {
+        c.wait -= dt;
+        if (c.wait <= 0) c.target.set(c.home.x + this.rng.range(-6, 6), c.home.y + this.rng.range(-6, 6));
+      } else if (d < 0.5) c.wait = this.rng.range(4, 12);
+      c.speed = THREE.MathUtils.damp(c.speed, c.wait > 0 ? 0 : 0.7, 2.5, dt);
+      if (c.speed > 0.01) {
+        const want = Math.atan2(dx, dz);
+        c.obj.rotation.y += THREE.MathUtils.clamp(Math.atan2(Math.sin(want - c.obj.rotation.y), Math.cos(want - c.obj.rotation.y)), -0.9 * dt, 0.9 * dt);
+        p.x += Math.sin(c.obj.rotation.y) * c.speed * dt;
+        p.z += Math.cos(c.obj.rotation.y) * c.speed * dt;
+        c.step += (c.speed * dt * Math.PI * 2) / 1.1;
       }
-      const step = Math.min(d, 0.7 * dt);
-      p.x += (dx / d) * step;
-      p.z += (dz / d) * step;
-      const want = Math.atan2(dx, dz);
-      c.obj.rotation.y += Math.atan2(Math.sin(want - c.obj.rotation.y), Math.cos(want - c.obj.rotation.y)) * Math.min(1, dt * 2);
-    }
+      const k = Math.min(1, c.speed / 0.6);
+      [0, Math.PI, Math.PI * 1.45, Math.PI * 0.45].forEach((o, n) => (c.legs[n].rotation.x = Math.sin(c.step + o) * 0.32 * k));
+      c.head.rotation.x = 0.15 + Math.sin(t * 0.5 + i * 2) * 0.12 + Math.sin(c.step * 2) * 0.04 * k;
+      c.head.rotation.y = Math.sin(t * 0.31 + i) * 0.3 * (1 - k * 0.6);
+    });
   }
 }

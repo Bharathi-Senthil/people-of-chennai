@@ -58,12 +58,13 @@ export class Npc {
     const d = Math.hypot(dx, dz);
     const want = d < 9 ? Math.atan2(dx, dz) : this.baseFacing;
     const root = this.character.root;
-    root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * Math.min(1, dt * 4);
+    root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 3));
     this.character.update(dt, 0);
 
     // Fade tags with distance from the camera so the skyline doesn't fill with text.
     const cd = camera.position.distanceTo(this.position);
-    const o = THREE.MathUtils.clamp(1 - (cd - 45) / 40, 0, 1);
+    this.character.setDetail(cd);
+    const o = THREE.MathUtils.clamp(1 - (cd - 16) / 14, 0, 1);
     this.tagEl.style.opacity = String(o);
     this.label.visible = o > 0.02;
     this.tagEl.classList.toggle('near', d < 4.5);

@@ -4,240 +4,252 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 /**
- * Rigged, animated people. Models are CC0 "Ultimate Modular Men/Women" by
- * Quaternius, converted by scripts/build-characters.mjs: one GLB per outfit
- * (mesh + skin) and one shared GLB of animation clips per body type.
+ * The city's people: MakeHuman bodies and clothes (CC0) carrying recorded human motion
+ * (100STYLE, CC BY 4.0), built by scripts/people/. Each GLB holds a full-detail mesh, a light
+ * one for the distance, and its own clips.
  */
-
-export type BodyType = 'm' | 'w';
-export const MODELS = [
-  'm-casual', 'm-hoodie', 'm-suit', 'm-worker', 'm-beach', 'm-farmer', 'm-adventurer',
-  'w-casual', 'w-formal', 'w-suit', 'w-worker', 'w-adventurer',
-] as const;
+export const MODELS = ['m-tee', 'm-shirt', 'm-casual', 'm-veshti', 'm-office', 'w-saree', 'w-tee', 'w-kurti', 'w-formal'] as const;
 export type ModelId = (typeof MODELS)[number];
 
 export interface HumanLook {
   model: ModelId;
-  /** Skin tone (sRGB hex). */
+  /** Dye for the upper garment (saree, kurti, tee, veshti shirt). Prints and gold borders keep their colour. */
+  top?: string;
+  /** Dye for the lower garment, or the blouse of a saree. */
+  bottom?: string;
+  /** Multiplies the skin: '#ffffff' leaves it as made. */
   skin?: string;
-  /** Hair, eyebrow and moustache colour. */
-  hair?: string;
-  /** Recolour named materials of the outfit, e.g. { Purple: '#2A9D8F' }. */
-  tint?: Record<string, string>;
 }
 
-type State = 'idle' | 'walk' | 'run' | 'wave';
-const CLIP: Record<State, string> = { idle: 'Idle', walk: 'Walk', run: 'Run', wave: 'Wave' };
-/** Above this speed (m/s) we switch from walking to running. */
-export const RUN_THRESHOLD = 3.4;
-const HEIGHT: Record<BodyType, number> = { m: 1.74, w: 1.63 };
-const SKIN_MATS = /^skin/i;
-const HAIR_MATS = /hair|eyebrow|moustache|beard/i;
-/** Outfits whose hair uses a generically named material. */
-const EXTRA_HAIR: Partial<Record<ModelId, string[]>> = { 'w-formal': ['Gold'] };
+/** How someone walks when nobody is steering them. */
+export type Gait = 'Walk' | 'Phone' | 'Pockets';
 
-interface BodyData {
-  clips: THREE.AnimationClip[];
-  /** Ground speed (m/s) at which the walk / run clips play without foot sliding, at scale 1. */
-  walkSpeed: number;
-  runSpeed: number;
-}
+/** Ground covered by one full cycle (two steps) of each recorded clip, metres, for a 1.72 m body. */
+const STRIDE = { Walk: 1.19, Phone: 1.32, Pockets: 1.38, Run: 1.87 } as const;
+/** Speeds between which a walk turns into a run. */
+const RUN_FROM = 2.0;
+const RUN_FULL = 2.9;
+/** Beyond this the light mesh is indistinguishable. */
+const NEAR = 13;
 
 const base = import.meta.env.BASE_URL;
 
 export class HumanLibrary {
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private models = new Map<ModelId, GLTF>();
-  private bodies = new Map<BodyType, BodyData>();
 
-  /** Loads the given outfits plus the clips they need. onProgress gets 0..1. */
+  /** Loads the given people. onProgress gets 0..1. */
   async preload(ids: Iterable<ModelId>, onProgress?: (f: number) => void) {
     const wanted = [...new Set(ids)].filter((id) => !this.models.has(id));
-    const bodies = [...new Set(wanted.map(bodyOf))].filter((b) => !this.bodies.has(b));
-    const total = wanted.length + bodies.length;
     let done = 0;
-    const tick = () => onProgress?.(++done / total);
-
-    const animJobs = bodies.map(async (b) => {
-      const gltf = await this.loader.loadAsync(`${base}models/people/${b}-anims.glb`);
-      tick();
-      return [b, gltf] as const;
-    });
-    const modelJobs = wanted.map(async (id) => {
-      const gltf = await this.loader.loadAsync(`${base}models/people/${id}.glb`);
-      this.models.set(id, gltf);
-      tick();
-    });
-    const anims = await Promise.all(animJobs);
-    await Promise.all(modelJobs);
-    for (const [b, gltf] of anims) {
-      const sample = this.models.get(wanted.find((id) => bodyOf(id) === b)!)!;
-      this.bodies.set(b, {
-        clips: gltf.animations,
-        walkSpeed: measureSpeed(sample, gltf.animations, 'Walk', 0.62, HEIGHT[b]),
-        runSpeed: measureSpeed(sample, gltf.animations, 'Run', 0.38, HEIGHT[b]),
-      });
-    }
+    await Promise.all(
+      wanted.map(async (id) => {
+        const gltf = await this.loader.loadAsync(`${base}models/people/${id}.glb`);
+        gltf.scene.traverse((o) => {
+          const map = ((o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined)?.map;
+          if (map) map.anisotropy = 4;
+        });
+        this.models.set(id, gltf);
+        onProgress?.(++done / wanted.length);
+      }),
+    );
   }
 
   create(look: HumanLook): Human {
     const gltf = this.models.get(look.model);
-    const body = this.bodies.get(bodyOf(look.model));
-    if (!gltf || !body) throw new Error(`Model ${look.model} not preloaded`);
-    return new Human(gltf, body, look);
+    if (!gltf) throw new Error(`Model ${look.model} not preloaded`);
+    return new Human(gltf, look);
   }
-}
-
-function bodyOf(id: ModelId): BodyType {
-  return id.startsWith('w-') ? 'w' : 'm';
-}
-
-function fitScale(scene: THREE.Object3D, height: number) {
-  const box = new THREE.Box3().setFromObject(scene);
-  return height / Math.max(0.1, box.max.y - box.min.y);
 }
 
 /**
- * How fast the body travels for one play-through of a locomotion clip: during
- * stance the planted foot sweeps backwards relative to the hips by the same
- * distance the body moves, so speed = sweep / (stance fraction * duration).
+ * Vertex colours are dye masks: red = upper garment, green = lower, blue = skin. The dye only
+ * takes on grey cloth, so gold borders, prints and denim come through untouched.
  */
-function measureSpeed(gltf: GLTF, clips: THREE.AnimationClip[], name: string, stance: number, height: number) {
-  const clip = THREE.AnimationClip.findByName(clips, name);
-  const fallback = name === 'Run' ? 5.5 : 1.6;
-  if (!clip) return fallback;
-  const scene = SkeletonUtils.clone(gltf.scene);
-  const scale = fitScale(scene, height);
-  const mixer = new THREE.AnimationMixer(scene);
-  mixer.clipAction(clip).play();
-  const foot = scene.getObjectByName('FootL') ?? scene.getObjectByName('Foot.L');
-  if (!foot) return fallback;
-  let min = Infinity;
-  let max = -Infinity;
-  const p = new THREE.Vector3();
-  for (let i = 0; i <= 40; i++) {
-    mixer.setTime((clip.duration * i) / 40);
-    scene.updateMatrixWorld(true);
-    foot.getWorldPosition(p);
-    min = Math.min(min, p.z);
-    max = Math.max(max, p.z);
+function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
+  const mat = src.clone();
+  mat.metalness = 0;
+  if (src.name === 'hair') {
+    mat.alphaTest = 0.3;
+    mat.transparent = false;
+    mat.depthWrite = true;
+    mat.alphaToCoverage = true;
+    mat.side = THREE.DoubleSide;
+    mat.roughness = 0.42;
+    mat.vertexColors = false;
+    return mat;
   }
-  const speed = ((max - min) * scale) / (stance * clip.duration);
-  return Number.isFinite(speed) && speed > 0.3 ? speed : fallback;
+  mat.side = THREE.DoubleSide; // skirts and sleeves are open cloth
+  mat.vertexColors = true;
+  mat.envMapIntensity = 0.9;
+  const uniforms = {
+    dyeTop: { value: new THREE.Color(look.top ?? '#ffffff') },
+    dyeBottom: { value: new THREE.Color(look.bottom ?? '#ffffff') },
+    dyeSkin: { value: new THREE.Color(look.skin ?? '#ffffff') },
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 dyeTop;\nuniform vec3 dyeBottom;\nuniform vec3 dyeSkin;')
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        {
+          vec3 k = vColor.rgb;
+          float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+          float lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+          float grey = 1.0 - smoothstep(0.12, 0.35, (hi - lo) / (hi + 0.02));
+          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), dyeTop, k.r) * mix(vec3(1.0), dyeBottom, k.g), grey);
+          diffuseColor.rgb *= mix(vec3(1.0), dyeSkin, k.b);
+        }`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 0.52, vColor.b);');
+  };
+  mat.customProgramCacheKey = () => 'dyed-person';
+  return mat;
 }
 
-/** One animated person. API mirrors what Player / Npc need: root, update(dt, speed), wave(). */
+export type BoneName =
+  | 'pelvis' | 'spine_01' | 'spine_02' | 'spine_03' | 'neck_01' | 'head'
+  | `${'clavicle' | 'upperarm' | 'lowerarm' | 'hand' | 'thigh' | 'calf' | 'foot' | 'ball'}_${'l' | 'r'}`;
+
+/** One animated person: root, update(dt, speed), wave(). */
 export class Human {
   readonly root = new THREE.Group();
+  /** Height of the model in metres. */
+  readonly height: number;
+  /** Runs after the clips each frame; the bicycle uses it to pose limbs. */
+  pose?: (human: Human) => void;
+  gait: Gait = 'Walk';
   private mixer: THREE.AnimationMixer;
-  private actions: Record<State, THREE.AnimationAction>;
-  private state: State = 'idle';
-  private waving = false;
-  private body: BodyData;
+  private act: Record<'Idle' | 'Wave' | 'Run' | Gait, THREE.AnimationAction>;
+  private bones = new Map<string, THREE.Object3D>();
+  private near: THREE.Object3D[] = [];
+  private far: THREE.Object3D[] = [];
+  /** Bones as the clips left them, before `pose` moved anything. */
+  private clean = new Map<THREE.Object3D, { q: THREE.Quaternion; p: THREE.Vector3 }>();
+  private phase = Math.random();
+  /** Smoothed blend state: 0 standing .. 1 moving, and 0 walking .. 1 running. */
+  private moving = 0;
+  private running = 0;
+  private waving = 0;
+  private waveLeft = 0;
 
-  constructor(gltf: GLTF, body: BodyData, look: HumanLook) {
-    this.body = body;
+  constructor(gltf: GLTF, look: HumanLook) {
     const model = SkeletonUtils.clone(gltf.scene);
-    const scale = fitScale(model, HEIGHT[bodyOf(look.model)]);
-    model.scale.setScalar(scale);
-    // Swap in per-person materials so tints don't leak between clones.
     const cache = new Map<THREE.Material, THREE.Material>();
+    model.updateMatrixWorld(true);
+    const skeletons: THREE.Skeleton[] = [];
     model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) this.bones.set(o.name, o);
       const mesh = o as THREE.SkinnedMesh;
-      if (!mesh.isMesh) return;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      if (!mesh.isSkinnedMesh) return;
+      // Meshes with the same bind pose ride one skeleton: fewer bone textures to upload each frame.
+      // (Compressed meshes each have their own scale baked into the bind pose, so most differ.)
+      const same = skeletons.find((s) => s.bones.length === mesh.skeleton.bones.length && s.boneInverses.every((m, i) => m.equals(mesh.skeleton.boneInverses[i])));
+      if (same) mesh.bind(same, mesh.bindMatrix);
+      else skeletons.push(mesh.skeleton);
       const src = mesh.material as THREE.MeshStandardMaterial;
-      let mat = cache.get(src) as THREE.MeshStandardMaterial | undefined;
-      if (!mat) {
-        mat = src.clone();
-        mat.roughness = 0.8;
-        mat.metalness = 0;
-        const n = src.name ?? '';
-        if (look.skin && SKIN_MATS.test(n)) mat.color.set(look.skin);
-        else if (look.hair && (HAIR_MATS.test(n) || EXTRA_HAIR[look.model]?.includes(n))) mat.color.set(look.hair);
-        if (look.tint?.[n]) mat.color.set(look.tint[n]);
-        cache.set(src, mat);
-      }
-      mesh.material = mat;
+      if (!cache.has(src)) cache.set(src, dyed(src, look));
+      mesh.material = cache.get(src)!;
+      mesh.castShadow = mesh.receiveShadow = true;
+      // Skinned bounds are taken from the rest pose; a generous sphere keeps culling cheap and safe.
+      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6).applyMatrix4(mesh.matrixWorld.clone().invert());
+      const far = meshName(mesh).endsWith('_far');
+      (far ? this.far : this.near).push(mesh);
+      mesh.visible = !far;
     });
     this.root.add(model);
+    this.height = 1.7;
+    const head = this.bones.get('head');
+    if (head) {
+      model.updateMatrixWorld(true);
+      this.height = head.getWorldPosition(new THREE.Vector3()).y + 0.2;
+    }
 
     this.mixer = new THREE.AnimationMixer(model);
-    const clip = (name: string) => {
-      const c = THREE.AnimationClip.findByName(body.clips, name);
-      if (!c) throw new Error(`Animation clip ${name} missing`);
-      return c;
+    const action = (name: string) => {
+      const clip = THREE.AnimationClip.findByName(gltf.animations, name);
+      if (!clip) throw new Error(`Animation clip ${name} missing`);
+      const a = this.mixer.clipAction(clip);
+      a.play();
+      a.setEffectiveWeight(0);
+      return a;
     };
-    this.actions = Object.fromEntries(
-      (Object.keys(CLIP) as State[]).map((s) => [s, this.mixer.clipAction(clip(CLIP[s]))]),
-    ) as Record<State, THREE.AnimationAction>;
-    const wave = this.actions.wave;
-    wave.setLoop(THREE.LoopOnce, 1);
-    wave.clampWhenFinished = true;
-    this.mixer.addEventListener('finished', (e) => {
-      if (e.action === wave) {
-        this.waving = false;
-        this.fadeTo('idle', 0.4);
-      }
-    });
-    const idle = this.actions.idle;
-    idle.play();
-    idle.time = Math.random() * idle.getClip().duration; // people shouldn't breathe in sync
+    this.act = { Idle: action('Idle'), Wave: action('Wave'), Run: action('Run'), Walk: action('Walk'), Phone: action('Phone'), Pockets: action('Pockets') };
+    this.act.Idle.time = Math.random() * this.act.Idle.getClip().duration; // nobody breathes in sync
+    for (const k of ['Walk', 'Run', 'Phone', 'Pockets'] as const) this.act[k].setEffectiveTimeScale(0); // driven by distance walked
+    this.update(0, 0);
   }
 
-  /** Name of the model's materials, for picking tints. */
-  get materialNames() {
-    const names = new Set<string>();
-    this.root.traverse((o) => {
-      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-      if (m) names.add(m.name);
-    });
-    return [...names];
+  bone(name: BoneName) {
+    const b = this.bones.get(name);
+    if (!b) throw new Error(`Bone ${name} missing`);
+    return b;
   }
 
-  private fadeTo(next: State, duration = 0.25) {
-    if (next === this.state) return;
-    const from = this.actions[this.state];
-    const to = this.actions[next];
-    to.reset();
-    to.enabled = true;
-    to.setEffectiveWeight(1);
-    if (next === 'walk' || next === 'run') {
-      // Keep feet in phase when switching between walk and run.
-      const f = from.getClip().duration ? from.time / from.getClip().duration : 0;
-      if (this.state === 'walk' || this.state === 'run') to.time = f * to.getClip().duration;
-    }
-    to.play();
-    from.crossFadeTo(to, duration, false);
-    this.state = next;
+  /** Shows the light mesh when the viewer is far away. */
+  setDetail(distance: number) {
+    const near = distance < NEAR;
+    if (this.near[0]?.visible === near) return;
+    for (const m of this.near) m.visible = near;
+    for (const m of this.far) m.visible = !near;
   }
 
-  /** speed: ground speed in m/s. Picks the clip and matches its playback rate to the speed. */
+  /**
+   * speed: ground speed in m/s. Standing, walking and running are blended continuously, and the
+   * steps advance with the distance covered, so feet stay (all but) planted at any pace.
+   */
   update(dt: number, speed: number) {
-    if (!this.waving || speed > 0.2) {
-      if (this.waving) this.waving = false;
-      const want: State = speed < 0.2 ? 'idle' : speed < RUN_THRESHOLD ? 'walk' : 'run';
-      this.fadeTo(want, want === 'idle' ? 0.3 : 0.2);
+    const k = 1 - Math.exp(-dt * 9);
+    const moving = THREE.MathUtils.smoothstep(speed, 0.05, 0.7);
+    const running = THREE.MathUtils.smoothstep(speed, RUN_FROM, RUN_FULL);
+    this.moving += (moving - this.moving) * (dt ? k : 1);
+    this.running += (running - this.running) * (dt ? k : 1);
+
+    if (this.waveLeft > 0) this.waveLeft -= dt;
+    const wave = this.waveLeft > 0.35 && speed < 0.4 ? 1 : 0;
+    this.waving += (wave - this.waving) * (1 - Math.exp(-dt * 7));
+
+    const size = this.height / 1.72;
+    const stride = THREE.MathUtils.lerp(STRIDE[this.gait], STRIDE.Run, this.running) * size * THREE.MathUtils.clamp(0.62 + speed * 0.42, 0.75, 1.1 + this.running * 0.1);
+    this.phase = (this.phase + (speed * dt) / stride) % 1;
+
+    const a = this.act;
+    const still = 1 - this.moving;
+    a.Idle.setEffectiveWeight(still * (1 - this.waving));
+    a.Wave.setEffectiveWeight(still * this.waving);
+    for (const g of ['Walk', 'Phone', 'Pockets'] as const) {
+      a[g].setEffectiveWeight(g === this.gait ? this.moving * (1 - this.running) : 0);
+      a[g].time = this.phase * a[g].getClip().duration;
     }
-    const s = this.scaleFactor;
-    this.actions.walk.timeScale = THREE.MathUtils.clamp(speed / (this.body.walkSpeed * s), 0.5, 2.3);
-    this.actions.run.timeScale = THREE.MathUtils.clamp(speed / (this.body.runSpeed * s), 0.6, 1.8);
+    a.Run.setEffectiveWeight(this.moving * this.running);
+    a.Run.time = this.phase * a.Run.getClip().duration;
+    // The mixer only rewrites bones whose value changed, so undo last frame's pose first.
+    for (const [b, c] of this.clean) {
+      b.quaternion.copy(c.q);
+      b.position.copy(c.p);
+    }
     this.mixer.update(dt);
+    if (this.pose) {
+      for (const b of this.bones.values()) {
+        const c = this.clean.get(b);
+        if (c) {
+          c.q.copy(b.quaternion);
+          c.p.copy(b.position);
+        } else this.clean.set(b, { q: b.quaternion.clone(), p: b.position.clone() });
+      }
+      this.pose(this);
+    } else this.clean.clear();
   }
 
   wave() {
-    this.waving = true;
-    this.fadeTo('wave', 0.25);
+    this.waveLeft = this.act.Wave.getClip().duration + 0.35;
+    this.act.Wave.time = 0;
   }
+}
 
-  /** Root scale (characters can be scaled as a whole); clip speeds were measured at scale 1. */
-  private get scaleFactor() {
-    return this.root.scale.x;
-  }
-
-  /** Natural walking pace for this body, used by AI walkers. */
-  get naturalWalkSpeed() {
-    return this.body.walkSpeed;
-  }
+/** GLTFLoader may name the mesh after its node or put it under a group with the node's name. */
+function meshName(o: THREE.Object3D) {
+  return /_far/.test(o.name) || /_far/.test(o.parent?.name ?? '') ? `${o.name}_far` : o.name;
 }

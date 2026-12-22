@@ -6,10 +6,10 @@ import { groundHeight } from '../world/districts';
 import { RUN_AT } from '../ui/joystick';
 import type { Human } from './humans';
 
-/** m/s. The walk/run clips are sped up or slowed down to match, so feet don't slide. */
-const STROLL = 0.9;
-const WALK = 2.2;
-const RUN = 5.2;
+/** m/s. `Human` steps in time with the ground covered. The bicycle is for going fast. */
+const STROLL = 0.75;
+const WALK = 1.55;
+const RUN = 3.9;
 const RADIUS = 0.35;
 
 export class Player {
@@ -17,6 +17,8 @@ export class Player {
   private heading = Math.PI / 2;
   private walkTo: THREE.Vector3 | null = null;
   speed = 0;
+  /** Sideways lean into a turn, radians. */
+  private lean = 0;
 
   constructor(
     readonly character: Human,
@@ -38,8 +40,9 @@ export class Player {
   teleport(x: number, z: number, heading: number) {
     this.position.set(x, groundHeight(x, z), z);
     this.heading = heading;
-    this.character.root.rotation.y = heading;
+    this.character.root.rotation.set(0, heading, 0, 'YXZ');
     this.walkTo = null;
+    this.speed = 0;
   }
 
   update(dt: number, input: Input, cam: FollowCamera) {
@@ -70,11 +73,16 @@ export class Player {
     }
 
     const target = !move.lengthSq() ? 0 : running ? RUN : STROLL + (WALK - STROLL) * pace;
-    this.speed = THREE.MathUtils.damp(this.speed, target, 8, dt);
+    this.speed = THREE.MathUtils.damp(this.speed, target, target > this.speed ? 4.5 : 7, dt);
+    if (target === 0 && this.speed < 0.02) this.speed = 0;
+    const headingWas = this.heading;
     if (move.lengthSq()) {
       const want = Math.atan2(move.x, move.z);
-      this.heading += Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading)) * Math.min(1, dt * 12);
+      this.heading += Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading)) * (1 - Math.exp(-dt * 8));
     }
+    // Tip slightly into turns, more at a run.
+    const turn = dt > 0 ? THREE.MathUtils.clamp((this.heading - headingWas) / dt, -4, 4) : 0;
+    this.lean = THREE.MathUtils.damp(this.lean, -turn * this.speed * 0.012, 6, dt);
     const dir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
     if (this.speed > 0.01) {
       const before = this.position.clone();
@@ -87,7 +95,7 @@ export class Player {
       if (this.walkTo && before.distanceToSquared(this.position) < (this.speed * dt * 0.2) ** 2) this.walkTo = null;
     }
     this.position.y = THREE.MathUtils.damp(this.position.y, groundHeight(this.position.x, this.position.z), 18, dt);
-    this.character.root.rotation.y = this.heading;
+    this.character.root.rotation.set(0, this.heading, this.lean, 'YXZ');
     this.character.update(dt, this.speed);
   }
 }

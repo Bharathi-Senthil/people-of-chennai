@@ -38,7 +38,7 @@ const SPECIES: Record<Species, SpeciesDef> = {
   },
 };
 
-const BARK = '#5C4A3B';
+const BARK = '#7A6755';
 
 export function pickSpecies(rng: Rng): Species {
   const r = rng.next();
@@ -51,9 +51,9 @@ export function addShadeTree(b: MeshBuilder, rng: Rng, x: number, z: number, sca
   const h = rng.range(...def.trunk) * scale;
   const base = new THREE.Vector3(x, 0, z);
   const top = new THREE.Vector3(x + rng.range(-0.2, 0.2) * scale, h, z + rng.range(-0.2, 0.2) * scale);
-  b.add(limb(base, top, 0.26 * scale, 0.17 * scale, 8), BARK, 'smooth', undefined, [0.75, 1]);
+  b.add(limb(base, top, 0.26 * scale, 0.17 * scale, 8), BARK, 'bark', undefined, [0.75, 1]);
   // Root flare so the trunk doesn't look stuck in the ground.
-  b.add(cylAt(0.26 * scale, 0.4 * scale, 0.35 * scale, x, 0, z, 8, true), BARK, 'smooth');
+  b.add(cylAt(0.26 * scale, 0.4 * scale, 0.35 * scale, x, 0, z, 8, true), BARK, 'bark');
 
   const lobes = rng.int(...def.lobes);
   const turn = rng.next() * Math.PI * 2;
@@ -64,7 +64,7 @@ export function addShadeTree(b: MeshBuilder, rng: Rng, x: number, z: number, sca
     const reach = rng.range(...def.spread) * scale;
     const end = new THREE.Vector3(top.x + Math.cos(a) * reach, h + rng.range(0.4, 1.2) * scale, top.z + Math.sin(a) * reach);
     const from = top.clone().setY(h - 0.5 * scale);
-    b.add(limb(from, end, 0.13 * scale, 0.07 * scale, 6), BARK, 'smooth');
+    b.add(limb(from, end, 0.13 * scale, 0.07 * scale, 6), BARK, 'bark');
     addLobe(b, rng, end.clone().setY(end.y + 0.3 * scale), def, scale * rng.range(0.8, 1));
   }
 }
@@ -83,7 +83,7 @@ function addLobe(b: MeshBuilder, rng: Rng, c: THREE.Vector3, def: SpeciesDef, sc
     coreUV.setXY(i + 1, 0.88, 0.15);
     coreUV.setXY(i + 2, 0.5, 0.9);
   }
-  core.scale(rx * 0.8, ry * 0.8, rz * 0.8);
+  core.scale(rx * 0.66, ry * 0.66, rz * 0.66);
   core.translate(c.x, c.y, c.z);
   b.add(core, def.dark, 'leaves');
 
@@ -154,7 +154,7 @@ export function addPalm(b: MeshBuilder, rng: Rng, x: number, z: number) {
   for (let i = 0; i < segs; i++) {
     const r0 = 0.2 - i * 0.008;
     const r1 = 0.2 - (i + 1) * 0.008;
-    b.add(limb(pts[i], pts[i + 1], r0, r1, 8), i % 2 ? '#8E7356' : '#7D6448', 'smooth');
+    b.add(limb(pts[i], pts[i + 1], r0, r1, 8), i % 2 ? '#9A8468' : '#87705A', 'bark');
   }
   const crown = pts[segs];
 

@@ -101,6 +101,34 @@ export class UI {
     if (name) $('b', this.prompt).textContent = name;
   }
 
+  onRide(fn: () => void) {
+    $('#ride').addEventListener('click', fn);
+  }
+
+  onView(fn: () => void) {
+    $('#view').addEventListener('click', fn);
+  }
+
+  /** near: the bicycle is within reach. */
+  setRide(state: 'away' | 'near' | 'riding') {
+    if (document.body.dataset.ride === state) return;
+    document.body.dataset.ride = state;
+    const b = $('#ride');
+    b.hidden = state === 'away';
+    $('span', b).textContent = state === 'riding' ? 'Get off' : 'Ride the cycle';
+    $('#view').hidden = $('#speed').hidden = state !== 'riding';
+    if (state === 'riding') {
+      $('#hint-ride').classList.remove('faded');
+      setTimeout(() => $('#hint-ride').classList.add('faded'), 9000);
+    }
+  }
+
+  setSpeed(kmh: number) {
+    const el = $('#speed b');
+    const t = String(Math.round(kmh));
+    if (el.textContent !== t) el.textContent = t;
+  }
+
   get cardOpen() {
     return !this.card.hidden;
   }

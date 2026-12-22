@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaced, type Surfaces } from './surfaces';
 
 export type MatKey =
   | 'flat'
@@ -16,7 +17,16 @@ export type MatKey =
   | 'fronds'
   | 'stripes'
   | 'kerb'
-  | 'water';
+  | 'water'
+  | 'bark'
+  | 'sand'
+  | 'concrete'
+  | 'metal'
+  | 'paint'
+  | 'chrome'
+  | 'rubber'
+  | 'window'
+  | 'lamp';
 export type Materials = Record<MatKey, THREE.Material>;
 
 /** Small deterministic PRNG so textures come out the same on every load. */
@@ -133,30 +143,24 @@ function foliage(mat: THREE.MeshStandardMaterial) {
         float near = smoothstep(2.0, 5.5, length(vViewPosition));
         if (near < 1.0 && near < fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)) discard;`,
       )
+      // Leaves glow when the sun is behind them.
+      .replace(
+        '#include <lights_fragment_end>',
+        /* glsl */ `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+        {
+          vec3 toSun = directionalLights[0].direction;
+          float through = pow(max(dot(-toSun, normalize(vViewPosition)), 0.0), 2.0) * 0.5 + 0.12;
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.05, 1.1, 0.55) * directionalLights[0].color * through * 0.22;
+        }
+        #endif`,
+      )
       .replace(
         '#include <normal_fragment_begin>',
         THREE.ShaderChunk.normal_fragment_begin.replace(/normal\s*\*=\s*faceDirection;/g, '').replace(/nonPerturbedNormal\s*\*=\s*faceDirection;/g, ''),
       );
   };
   mat.customProgramCacheKey = () => 'foliage';
-  return mat;
-}
-
-/** Facade tint: vertex colour only where the map's alpha (paint mask) says wall. */
-function paintMasked(mat: THREE.MeshStandardMaterial) {
-  mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <color_fragment>', '')
-      .replace(
-        '#include <map_fragment>',
-        /* glsl */ `
-        #ifdef USE_MAP
-          vec4 texel = texture2D( map, vMapUv );
-          diffuseColor.rgb *= texel.rgb * mix( vec3( 1.0 ), vColor.rgb, texel.a );
-        #endif`,
-      );
-  };
-  mat.customProgramCacheKey = () => 'paint-masked';
   return mat;
 }
 
@@ -478,41 +482,11 @@ function roofTileTexture() {
   });
 }
 
-/** Square cement pavers, 2 m x 2 m (25 cm tiles). */
-function pavingTexture() {
-  const r = prng(51);
-  return canvasTexture(512, (c, s) => {
-    c.fillStyle = '#a9a6a0';
-    c.fillRect(0, 0, s, s);
-    const n = 8;
-    const t = s / n;
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
-        const v = 225 + Math.floor((r() - 0.5) * 30);
-        c.fillStyle = `rgb(${v},${v - 2},${v - 6})`;
-        c.fillRect(i * t + 2, j * t + 2, t - 4, t - 4);
-      }
-    }
-    for (let i = 0; i < 14; i++) {
-      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g.addColorStop(0, 'rgba(60,55,45,0.12)');
-      g.addColorStop(1, 'rgba(60,55,45,0)');
-      c.save();
-      c.translate(r() * s, r() * s);
-      c.scale(20 + r() * 50, 20 + r() * 50);
-      c.fillStyle = g;
-      c.fillRect(-1, -1, 2, 2);
-      c.restore();
-    }
-    grain(c, 10, 52);
-  });
-}
-
 /** Worn asphalt, 8 m x 8 m: aggregate grain, tar patches, a few cracks. */
 function asphaltTexture() {
   const r = prng(61);
   return canvasTexture(512, (c, s) => {
-    c.fillStyle = '#dedede';
+    c.fillStyle = '#f0f0f0';
     c.fillRect(0, 0, s, s);
     for (let i = 0; i < 6; i++) {
       c.fillStyle = `rgba(40,40,40,${0.04 + r() * 0.05})`;
@@ -540,59 +514,7 @@ function asphaltTexture() {
       }
       c.stroke();
     }
-    grain(c, 26, 62);
-  });
-}
-
-/** Lawn, 4 m x 4 m: patchy so it doesn't read as a flat colour. */
-function grassTexture() {
-  const r = prng(71);
-  return canvasTexture(256, (c, s) => {
-    c.fillStyle = '#d8d8d8';
-    c.fillRect(0, 0, s, s);
-    for (let i = 0; i < 40; i++) {
-      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
-      const light = r() < 0.5;
-      g.addColorStop(0, light ? 'rgba(255,255,220,0.3)' : 'rgba(40,60,20,0.2)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      c.save();
-      c.translate(r() * s, r() * s);
-      c.scale(15 + r() * 40, 15 + r() * 40);
-      c.fillStyle = g;
-      c.fillRect(-1, -1, 2, 2);
-      c.restore();
-    }
-    for (let i = 0; i < 2500; i++) {
-      const v = 150 + Math.floor(r() * 105);
-      c.fillStyle = `rgba(${v},${v},${v - 30},0.6)`;
-      c.fillRect(r() * s, r() * s, 1, 2 + r() * 3);
-    }
-  });
-}
-
-/** A spray of leaves on transparent ground, for alpha-tested canopy cards. Pale so vertex colour tints it. */
-function leafTexture() {
-  const r = prng(81);
-  return canvasTexture(256, (c, s) => {
-    c.clearRect(0, 0, s, s);
-    const cx = s / 2;
-    for (let i = 0; i < 150; i++) {
-      const a = r() * Math.PI * 2;
-      const d = Math.sqrt(r()) * s * 0.42;
-      const x = cx + Math.cos(a) * d;
-      const y = cx + Math.sin(a) * d;
-      const v = 175 + Math.floor(r() * 80);
-      c.save();
-      c.translate(x, y);
-      c.rotate(r() * Math.PI * 2);
-      c.fillStyle = `rgb(${v - 10},${v},${v - 30})`;
-      c.beginPath();
-      c.ellipse(0, 0, 12 + r() * 6, 5 + r() * 2.5, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = `rgba(0,0,0,0.18)`;
-      c.fillRect(-11, -0.5, 22, 1);
-      c.restore();
-    }
+    
   });
 }
 
@@ -639,38 +561,36 @@ function kerbTexture() {
   });
 }
 
-export function createMaterials(): Materials {
+export function createMaterials(surfaces: Surfaces): Materials {
   const base = { vertexColors: true, flatShading: true } as const;
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const shop = shopAtlas();
+  const S = surfaces;
   return {
-    flat: new THREE.MeshStandardMaterial({ ...base, roughness: 0.92 }),
-    smooth: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
-    facade: paintMasked(new THREE.MeshStandardMaterial({ ...base, roughness: 0.88, map: facadeAtlas() })),
-    glass: new THREE.MeshStandardMaterial({ ...base, roughness: 0.12, metalness: 0.55, map: glassAtlas(), envMapIntensity: 1 }),
-    shop: new THREE.MeshStandardMaterial({ ...base, roughness: 0.8, map: shop, emissiveMap: shop, emissive: '#ffffff', emissiveIntensity: 0.22 }),
-    signs: new THREE.MeshStandardMaterial({ ...base, roughness: 0.6, emissive: '#ffffff', emissiveIntensity: 0.12 }),
-    rail: new THREE.MeshStandardMaterial({ ...base, roughness: 0.5, metalness: 0.2, map: railTexture(), alphaTest: 0.5 }),
-    roofTiles: new THREE.MeshStandardMaterial({ ...base, roughness: 0.9, map: roofTileTexture() }),
-    paving: new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, map: pavingTexture() }),
-    asphalt: new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, map: asphaltTexture() }),
-    grass: new THREE.MeshStandardMaterial({ ...base, roughness: 1, map: grassTexture() }),
-    leaves: foliage(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, map: leafTexture(), alphaTest: 0.5, alphaToCoverage: true })),
-    fronds: foliage(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, map: frondTexture(), alphaTest: 0.5, alphaToCoverage: true })),
-    stripes: new THREE.MeshStandardMaterial({ ...base, roughness: 0.9, map: stripeTexture() }),
-    kerb: new THREE.MeshStandardMaterial({ ...base, roughness: 0.9, map: kerbTexture() }),
-    water: new THREE.MeshStandardMaterial({ ...base, roughness: 0.25, metalness: 0.1 }),
+    flat: surfaced(std({ ...base, roughness: 0.9 }), S, 'plaster', { tile: 2.2, bump: 0.8, grime: 0.55 }),
+    smooth: std({ vertexColors: true, roughness: 0.7 }),
+    facade: surfaced(std({ ...base, roughness: 0.55, map: facadeAtlas() }), S, 'plaster', { tile: 2.2, bump: 0.9, grime: 0.85, masked: true }),
+    glass: std({ ...base, roughness: 0.08, metalness: 0.6, map: glassAtlas(), envMapIntensity: 1.35 }),
+    shop: std({ ...base, roughness: 0.55, map: shop, emissiveMap: shop, emissive: '#ffffff', emissiveIntensity: 0.55 }),
+    signs: std({ ...base, roughness: 0.45, emissive: '#ffffff', emissiveIntensity: 0.12 }),
+    rail: std({ ...base, roughness: 0.45, metalness: 0.5, map: railTexture(), alphaTest: 0.35, alphaToCoverage: true }),
+    roofTiles: std({ ...base, roughness: 0.85, map: roofTileTexture() }),
+    paving: surfaced(std({ ...base, roughness: 0.85 }), S, 'concrete', { tile: 2.6, bump: 1, slabs: 0.42 }),
+    asphalt: surfaced(std({ ...base, roughness: 0.9, map: asphaltTexture() }), S, 'asphalt', { tile: 2.6, bump: 1.1, breakup: true }),
+    grass: surfaced(std({ ...base, roughness: 1 }), S, 'grass', { tile: 2.2, bump: 1.2, breakup: true }),
+    leaves: foliage(std({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.75, map: S.leaves, alphaTest: 0.5, alphaToCoverage: true })),
+    fronds: foliage(std({ vertexColors: true, roughness: 0.75, envMapIntensity: 0.8, map: frondTexture(), alphaTest: 0.5, alphaToCoverage: true })),
+    stripes: surfaced(std({ ...base, roughness: 0.85, map: stripeTexture() }), S, 'plaster', { tile: 2.2, bump: 0.8, grime: 0.7 }),
+    kerb: surfaced(std({ ...base, roughness: 0.85, map: kerbTexture() }), S, 'concrete', { tile: 1.6, bump: 0.8 }),
+    water: std({ ...base, roughness: 0.1, metalness: 0.1 }),
+    bark: surfaced(std({ vertexColors: true, roughness: 0.95 }), S, 'bark', { tile: 0.9, bump: 1.4, grain: 1 }),
+    sand: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'sand', { tile: 3, bump: 1.2, breakup: true }),
+    concrete: surfaced(std({ ...base, roughness: 0.9 }), S, 'concrete', { tile: 2, bump: 0.9, grime: 0.4 }),
+    metal: std({ vertexColors: true, roughness: 0.42, metalness: 0.75 }),
+    paint: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.08 }),
+    chrome: std({ vertexColors: true, roughness: 0.16, metalness: 1 }),
+    rubber: std({ vertexColors: true, roughness: 0.88 }),
+    window: std({ vertexColors: true, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.3 }),
+    lamp: std({ vertexColors: true, roughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0.4 }),
   };
-}
-
-/** Sky reflections for the glass towers (and nothing else, so the lighting balance stays put). */
-export function addReflections(materials: Materials, renderer: THREE.WebGLRenderer, sky: THREE.Object3D) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const scene = new THREE.Scene();
-  scene.add(sky);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(1300, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#b9a888' }));
-  ground.position.y = -40;
-  scene.add(ground);
-  const env = pmrem.fromScene(scene, 0.02, 1, 3000).texture;
-  (materials.glass as THREE.MeshStandardMaterial).envMap = env;
-  pmrem.dispose();
 }

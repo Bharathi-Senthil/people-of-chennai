@@ -329,6 +329,133 @@ kbd {
   opacity: 0;
 }
 
+#ride-tools {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  gap: 0.8rem;
+}
+.tool {
+  padding: 0.6em 1em;
+  border: 0;
+  background: var(--ink);
+  font: italic 800 1rem var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transform: skewX(var(--skew));
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.tool kbd {
+  margin-right: 0.5em;
+}
+#ride {
+  background: linear-gradient(100deg, var(--marigold), var(--marigold-2));
+  color: var(--ink);
+}
+#speed {
+  position: absolute;
+  left: 28px;
+  bottom: 22px;
+  font: italic 800 1rem var(--display);
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 10px rgba(15, 30, 51, 0.8);
+}
+#speed b {
+  display: inline-block;
+  min-width: 1.1em;
+  font-size: 3.6rem;
+  font-weight: 900;
+  line-height: 0.9;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#hint-ride {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  translate: -50% 0;
+  padding: 0.55em 1.2em;
+  background: rgba(15, 30, 51, 0.82);
+  font-size: 0.82rem;
+  white-space: nowrap;
+  transition: opacity 0.8s ease;
+}
+#hint-ride.faded {
+  opacity: 0;
+}
+#hint-ride kbd {
+  margin-left: 0.7em;
+}
+.for-touch,
+body.touch .for-keys {
+  display: none;
+}
+body.touch .for-touch {
+  display: inline;
+}
+body[data-ride='riding'] #hint {
+  display: none;
+}
+body.touch .tool kbd {
+  display: none;
+}
+body.touch #ride-tools {
+  right: 16px;
+  bottom: calc(100px + env(safe-area-inset-bottom));
+  flex-direction: column;
+  align-items: flex-end;
+}
+body.touch #speed {
+  left: auto;
+  right: 18px;
+  bottom: calc(28px + env(safe-area-inset-bottom));
+}
+body.touch #hint-ride {
+  bottom: auto;
+  top: 108px;
+}
+
+/* ---------- Cover: shown at once, moved only by the compositor while the city is built ---------- */
+
+#cover {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  background: #8fb0c4;
+  transition: opacity 1.4s ease;
+  pointer-events: none;
+}
+.cover-pic {
+  position: absolute;
+  inset: -4%;
+  background: url('/cover.webp') 50% 60% / cover;
+  will-change: transform;
+  animation: drift 40s ease-in-out infinite alternate;
+}
+.cover-glow {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(20deg, rgba(15, 30, 51, 0.6), rgba(15, 30, 51, 0) 55%);
+}
+@keyframes drift {
+  from {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.12) translate3d(-1.5%, 1%, 0);
+  }
+}
+body:not([data-state='loading']) #cover {
+  opacity: 0;
+}
+body[data-state='play'] #cover {
+  display: none;
+}
+
 /* ---------- Touch: thumb-stick ---------- */
 
 #hint-touch,

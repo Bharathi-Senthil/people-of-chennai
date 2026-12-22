@@ -68,7 +68,7 @@ export class CityGenerator {
     const size = CITY_MAX - CITY_MIN;
     // Land beyond the city, stopping at the promenade so it never shows through the sea.
     const landW = 1400 + CITY_MAX + 5;
-    b.add(boxAt(landW, 0.1, 2400, CITY_MAX + 5 - landW / 2, -0.3, 0), '#CDBB98');
+    b.add(boxAt(landW, 0.1, 2400, CITY_MAX + 5 - landW / 2, -0.3, 0), '#8f8a62', 'grass');
     b.add(worldUV(boxAt(size, 0.15, size, 0, -0.15, 0), 11), COLORS.asphalt, 'asphalt');
 
     // Keep dashes clear of junctions and their zebra crossings (which would share their plane).
@@ -157,7 +157,7 @@ export class CityGenerator {
     const b = this.b;
     const rng = this.rng;
     // Promenade between beach road and sand.
-    b.add(boxAt(5, 0.3, BEACH_HALF_Z * 2, CITY_MAX + 2.5, 0, 0), '#D9CFC0');
+    b.add(boxAt(5, 0.3, BEACH_HALF_Z * 2, CITY_MAX + 2.5, 0, 0), '#CFC7BA', 'paving');
     b.add(tiledBoxAt(0.3, 0.6, BEACH_HALF_Z * 2, CITY_MAX + 5, 0, 0, 1, 0.6), '#ffffff', 'kerb');
 
     const width = WATERLINE_X - CITY_MAX + 40;
@@ -170,7 +170,8 @@ export class CityGenerator {
       pos.setY(i, 0.28 - slope + Math.sin(x * 0.3 + z * 0.13) * 0.05);
     }
     sand.translate(CITY_MAX + 5 + width / 2, 0, 0);
-    b.add(sand, COLORS.sand);
+    sand.computeVertexNormals();
+    b.add(sand, COLORS.sand, 'sand');
 
     for (let z = -BEACH_HALF_Z + 6; z < BEACH_HALF_Z; z += rng.range(9, 14)) {
       if (Math.abs(z - 60) < 8) continue; // lighthouse
@@ -324,8 +325,8 @@ export class CityGenerator {
           // Street light: pole, arm reaching over the road, lamp head.
           const ox = dz ? (sx < bb.cx ? -1 : 1) : 0;
           const oz = dx ? (sz < bb.cz ? -1 : 1) : 0;
-          this.b.add(cylAt(0.07, 0.11, 6.4, x, 0.25, z, 8), '#6E7378', 'smooth');
-          this.b.add(cylAt(0.14, 0.14, 0.9, x, 0.25, z, 8), '#5D6166', 'smooth');
+          this.b.add(cylAt(0.07, 0.11, 6.4, x, 0.25, z, 8), '#6E7378', 'metal');
+          this.b.add(cylAt(0.14, 0.14, 0.9, x, 0.25, z, 8), '#5D6166', 'metal');
           this.b.add(boxAt(ox ? 1.5 : 0.08, 0.08, oz ? 1.5 : 0.08, x + ox * 0.75, 6.5, z + oz * 0.75), '#6E7378');
           this.b.add(boxAt(ox ? 0.6 : 0.26, 0.14, oz ? 0.6 : 0.26, x + ox * 1.45, 6.38, z + oz * 1.45), '#4A4E54');
           this.b.add(boxAt(ox ? 0.5 : 0.18, 0.03, oz ? 0.5 : 0.18, x + ox * 1.45, 6.35, z + oz * 1.45), '#FFF6D8');

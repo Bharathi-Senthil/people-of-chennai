@@ -4,15 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>People of Chennai: walk the city, meet the people building it</title>
-    <meta name="description" content="A stylised 3D Chennai you can walk through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
+    <meta name="description" content="A 3D Chennai you can walk and cycle through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
     <meta name="theme-color" content="#0F1E33" />
     <meta property="og:title" content="People of Chennai" />
-    <meta property="og:description" content="Walk a stylised 3D Chennai and meet the people building it." />
+    <meta property="og:description" content="Walk and cycle around a 3D Chennai and meet the people building it." />
     <meta property="og:locale" content="en_IN" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
   <body>
     <div id="stage"></div>
+    <div id="cover" aria-hidden="true"><div class="cover-pic"></div><div class="cover-glow"></div></div>
 
     <nav class="pill">
       <button type="button" id="about-btn">About</button>
@@ -21,7 +22,7 @@
     <section id="hero">
       <p class="eyebrow">People of</p>
       <h1>Chennai</h1>
-      <p class="tagline">Walk the city. Meet the people building it.</p>
+      <p class="tagline">Walk it, cycle it, and meet the people building it.</p>
 
       <div id="gpu-warning" class="panel" hidden>
         <h2>Graphics acceleration is off</h2>
@@ -56,6 +57,15 @@
         <span>Drag to look · pinch to zoom</span>
         <span>Tap someone to meet them</span>
       </div>
+      <div id="hint-ride" class="hint-keys faded">
+        <span class="for-keys"><kbd>W</kbd> pedal <kbd>S</kbd> brake <kbd>A</kbd><kbd>D</kbd> steer <kbd>Shift</kbd> sprint <kbd>V</kbd> view</span>
+        <span class="for-touch">Thumb up to pedal, sideways to steer, back to brake</span>
+      </div>
+      <div id="speed" hidden><b>0</b> km/h</div>
+      <div id="ride-tools">
+        <button type="button" id="view" class="tool" hidden aria-label="Change view"><kbd>V</kbd>View</button>
+        <button type="button" id="ride" class="tool" hidden><kbd>F</kbd><span>Ride the cycle</span></button>
+      </div>
       <div id="stick-zone" aria-hidden="true">
         <div class="stick-base"><span class="stick-knob"></span><span class="stick-label">Run</span></div>
       </div>
@@ -82,8 +92,9 @@
 
     <dialog id="about" class="panel">
       <h2>About</h2>
-      <p>People of Chennai is a small, walkable, low-poly Chennai. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
+      <p>People of Chennai is a small Chennai to walk and cycle through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
       <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
+      <p class="muted">Built with open assets: MakeHuman people, 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
       <form method="dialog"><button class="btn">Back to the city</button></form>
     </dialog>
 

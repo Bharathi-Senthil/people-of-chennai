@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { CITY_MAX, GRID, WATERLINE_X, blockBounds } from '../config';
 import { Rng } from '../core/rng';
-import { HAIR, SKIN } from '../data/people';
+import { SKIN } from '../data/people';
 import { blockKind, groundHeight } from '../world/districts';
-import { MODELS, type Human, type HumanLibrary, type ModelId } from './humans';
+import { MODELS, type Gait, type Human, type HumanLibrary, type ModelId } from './humans';
 
 /** Distance from the kerb that walkers keep: between the tree line and where profile people stand. */
 const LANE = 1.5;
+
+/** Cloth dyes seen on any Chennai street. */
+const TOPS = ['#A3123A', '#0F6B5C', '#D9961A', '#2B4C9B', '#7B2C8F', '#C2477A', '#2F7D3B', '#B5522B', '#E6DFCF', '#3A3F47', '#5FA3B8'];
+const BOTTOMS = ['#1E5B3A', '#7A1636', '#C08A1E', '#28304A', '#6B4A2E'];
 
 interface Walker {
   human: Human;
@@ -31,7 +35,7 @@ export class Pedestrians {
   /** Models this module will ask the library for. */
   static readonly models: readonly ModelId[] = MODELS;
 
-  constructor(lib: HumanLibrary, seed: number, avoid: Array<[number, number]> = []) {
+  constructor(lib: HumanLibrary, seed: number, crowd: number, avoid: Array<[number, number]> = []) {
     const rng = new Rng(seed);
     this.group.name = 'pedestrians';
     const blocks: Array<[number, number]> = [];
@@ -48,7 +52,7 @@ export class Pedestrians {
       const j = rng.int(0, i);
       [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
     }
-    for (const [bx, bz] of blocks.slice(0, 12)) {
+    for (const [bx, bz] of blocks.slice(0, crowd)) {
       const b = blockBounds(bx, bz);
       const path = [
         new THREE.Vector2(b.minX + LANE, b.minZ + LANE),
@@ -59,7 +63,7 @@ export class Pedestrians {
       this.add(lib, rng, path);
     }
     // Evening-walk crowd on the sand, strolling up and down the shore.
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < Math.ceil(crowd / 3); i++) {
       const x = rng.range(CITY_MAX + 12, WATERLINE_X - 10);
       const z0 = rng.range(-170, 0);
       this.add(lib, rng, [new THREE.Vector2(x, z0), new THREE.Vector2(x + rng.range(-3, 3), z0 + rng.range(80, 160))]);
@@ -67,10 +71,11 @@ export class Pedestrians {
   }
 
   private add(lib: HumanLibrary, rng: Rng, path: THREE.Vector2[]) {
-    const human = lib.create({ model: rng.pick(MODELS), skin: rng.pick(SKIN), hair: rng.pick(HAIR) });
+    const human = lib.create({ model: rng.pick(MODELS), skin: rng.pick(SKIN), top: rng.pick(TOPS), bottom: rng.pick(BOTTOMS) });
+    human.gait = rng.pick<Gait>(['Walk', 'Walk', 'Walk', 'Pockets', 'Phone']);
     const marks = [0];
     for (let i = 0; i < path.length; i++) marks.push(marks[i] + path[i].distanceTo(path[(i + 1) % path.length]));
-    const speed = human.naturalWalkSpeed * rng.range(0.85, 1.1);
+    const speed = rng.range(0.9, 1.35);
     this.walkers.push({ human, path, marks, s: rng.range(0, marks[marks.length - 1]), dir: rng.chance(0.5) ? 1 : -1, speed, current: speed, phase: this.walkers.length % 4, pending: 0 });
     this.group.add(human.root);
   }
@@ -101,12 +106,15 @@ export class Pedestrians {
       const root = w.human.root;
       root.position.set(p.x, groundHeight(p.x, p.y), p.y);
       const want = Math.atan2(ahead.x - p.x, ahead.y - p.y);
-      root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * Math.min(1, dt * 6);
+      root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 4));
 
       // Far-away walkers animate at a lower rate; nobody can tell from 100 m.
-      const far = root.position.distanceToSquared(camera.position) > 90 * 90;
+      const cd = root.position.distanceTo(camera.position);
+      w.human.setDetail(cd);
+      root.visible = cd < 220;
+      const far = cd > 60;
       w.pending += dt;
-      if (!far || (this.frame + w.phase) % 4 === 0) {
+      if (!far || (this.frame + w.phase) % (cd > 120 ? 4 : 2) === 0) {
         w.human.update(w.pending, w.current);
         w.pending = 0;
       }

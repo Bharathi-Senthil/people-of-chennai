@@ -121,13 +121,15 @@ function isTyping(e: KeyboardEvent) {
 /** Third-person orbit rig: yaw/pitch/distance around a target, smoothed and kept out of buildings. */
 export class FollowCamera {
   yaw = -Math.PI / 2;
-  pitch = 0.42;
-  distance = 13;
+  pitch = 0.2;
+  distance = 5.6;
   colliders?: Colliders;
   readonly target = new THREE.Vector3();
   private smoothTarget = new THREE.Vector3();
   /** Distance actually used after pulling in for obstacles. */
-  private actual = 13;
+  private actual = 5.6;
+  /** Seconds since the viewer last looked around by hand. */
+  private idle = 10;
   private initialised = false;
 
   constructor(private camera: THREE.PerspectiveCamera) {}
@@ -140,9 +142,10 @@ export class FollowCamera {
   }
 
   applyInput(drag: { x: number; y: number }, zoom: number) {
+    if (drag.x || drag.y) this.idle = 0;
     this.yaw -= drag.x * 0.0055;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + drag.y * 0.004, 0.08, 1.25);
-    this.distance = THREE.MathUtils.clamp(this.distance * zoom, 4, 45);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + drag.y * 0.004, -0.05, 1.25);
+    this.distance = THREE.MathUtils.clamp(this.distance * zoom, 2.4, 40);
   }
 
   private dir() {
@@ -155,8 +158,8 @@ export class FollowCamera {
     if (!this.colliders) return this.distance;
     const d = this.dir();
     const step = 0.4;
-    for (let s = 2; s <= this.distance; s += step) {
-      if (this.colliders.occludes(target.x + d.x * s, target.y + d.y * s, target.z + d.z * s, 0.9, 3.5)) return Math.max(2.5, s - step);
+    for (let s = 1.2; s <= this.distance; s += step) {
+      if (this.colliders.occludes(target.x + d.x * s, target.y + d.y * s, target.z + d.z * s, 0.5, 3.5)) return Math.max(1.2, s - step);
     }
     return this.distance;
   }
@@ -172,9 +175,17 @@ export class FollowCamera {
     this.initialised = true;
   }
 
-  update(dt: number) {
+  /** Swings round behind something moving along `heading`, unless the viewer has just looked elsewhere. */
+  trail(heading: number, rate: number, dt: number) {
+    this.idle += dt;
+    const back = heading + Math.PI;
+    const k = 1 - Math.exp(-dt * rate * THREE.MathUtils.smoothstep(this.idle, 1.2, 2.4));
+    this.yaw += Math.atan2(Math.sin(back - this.yaw), Math.cos(back - this.yaw)) * k;
+  }
+
+  update(dt: number, stiffness = 10) {
     if (!this.initialised) this.snap();
-    this.smoothTarget.lerp(this.target, 1 - Math.exp(-dt * 10));
+    this.smoothTarget.lerp(this.target, 1 - Math.exp(-dt * stiffness));
     const clear = this.clearDistance(this.smoothTarget);
     // Pull in at once when something is in the way; ease back out.
     this.actual = clear < this.actual ? clear : THREE.MathUtils.damp(this.actual, clear, 3, dt);
