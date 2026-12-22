@@ -314,6 +314,8 @@ def main():
                     nodes.append(p)
                 ends.append(node_id[cid])
             pts = np.asarray(part.coords)
+            if not (x0 - 60 < pts[:, 0].min() and pts[:, 0].max() < x1 + 60 and z0 - 60 < pts[:, 1].min() and pts[:, 1].max() < z1 + 60):
+                continue  # runs off the map (and out of the 16-bit range)
             if oneway < 0:
                 pts, ends = pts[::-1], ends[::-1]
             edges.append((ends[0], ends[1], CLASS[c], 1 if oneway else 0, width, name_id.get(nm, 0), pts))

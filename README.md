@@ -1,8 +1,9 @@
 # People of Chennai
 
-A 3D Chennai to walk, cycle and drive through in the browser. Stroll from the Mylapore temple
-to Marina Beach and meet the designers, developers and makers who build the
-city: walk up to someone, read what they're working on, and say vanakkam.
+The real Chennai in 3D, in the browser, at true scale: about 9 × 11 km from Fort St. George and Central to Besant Nagar,
+and from T. Nagar to the Bay of Bengal. Streets, 111,000 building outlines, rivers, parks and the coastline come from
+OpenStreetMap and Overture Maps; some thirty landmarks stand on their real footprints as our own models. Walk, cycle or
+drive anywhere, and meet the designers, developers and makers who build the city.
 
 Inspired by [People of Bengaluru](https://peopleofbengaluru.com). See
 [`docs/reference/peopleofbengaluru.com.md`](docs/reference/peopleofbengaluru.com.md)
@@ -32,7 +33,8 @@ take it (its driver will have something to say). **W** goes, **S** brakes and re
 handbrake, **Shift** sprints on the cycle, **H** sounds the horn, **V** switches between chase and driver's views, and
 **F** gets out. On touch screens use the buttons and the thumb-stick: up to go, sideways to steer, back to brake.
 
-**Map:** **M** (or tap the small map) opens the city map. Click a place for directions, or a person to visit them.
+**Map:** **M** (or tap the small map) opens the city map. Click anywhere for directions by
+road, pick a famous place to go straight there, or a person to visit them.
 
 On phones and tablets: put your left thumb anywhere in the bottom-left corner
 and a **thumb-stick** appears under it. Push a little to stroll, further to walk,
@@ -42,13 +44,11 @@ zoom, **tap** the ground to walk there or a person to meet them, and tap the
 
 ## How it's built
 
-Plain [Three.js](https://threejs.org) + TypeScript + Vite. The city is
-generated procedurally from a seed and merged per material in 2×2-block chunks
-(so the camera and the sun's shadow pass can cull what they don't see).
-Buildings are painted-plaster walk-ups with grilled windows, sunshades,
-balconies (railings, washing, pot plants), shops with signboards and awnings,
-AC units and rooftop water tanks; OMR has glass towers with fins. Trees are
-rain trees, neem, gulmohar and konrai built from leaf cards, plus coconut palms.
+Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds the city as compact tiles (10 MB in all;
+a visitor downloads only what is near). As you move, a web worker turns tiles into geometry: painted walls and roofs out
+to about 1.2 km, and shops, balconies, sunshades, water tanks, kerbs, markings, lamps and trees within about 200 m.
+Heights are mostly missing from the map, so they are estimated; shop names and facades are invented.
+
 Window, sign and railing textures are painted on canvases at load; walls, roads, sand, grass, bark and leaves
 use CC0 scans laid over the geometry in world space (`world/surfaces.ts`).
 
@@ -65,18 +65,22 @@ src/
   config.ts                world grid, palette, seed
   core/                    seeded RNG, input + third-person camera, GPU check, post-processing + frame pacing, sound
   world/
-    city.ts                roads, blocks, parks, street furniture, beach, skyline
-    buildings.ts           walk-up houses (balconies, shops, terraces) and glass towers
-    nature.ts              street-tree species, palms, shrubs, benches
-    landmarks.ts           gopuram + temple, temple tank, lighthouse, kaapi stall
+    geo.ts                 map frame (metres from the Kapaleeshwarar temple), latitude/longitude, neighbourhoods
+    streets.ts             street network: nearest road, routes
+    pack.ts                tile file format
+    tiles.worker.ts        tiles to geometry, off the main thread
+    tiles.ts               streaming around the viewer; what is underfoot
+    greenery.ts            instanced trees, palms and street lights
+    nature.ts              tree species and palms
+    landmarks.ts           gopuram, lighthouse, basilica, Ripon, High Court, Central, stadium, Napier Bridge…
     environment.ts         photo sky, sun + image-based light, haze, sea
     surfaces.ts            scanned surfaces projected in world space
     signals.ts             traffic signals
     builder.ts             MeshBuilder: merges primitives per material
     materials.ts           material list, canvas textures (facades, shops, signs, rails, fronds)
                            and the facade/foliage shader tweaks
-    districts.ts           Mylapore / T. Nagar / OMR / Beach Road, ground height
-    colliders.ts, spots.ts walkable-space rects; where people stand
+    colliders.ts           solid outlines in a hash grid
+    terrain.ts             ground height and where one can go, for anything that moves
   entities/                humans, player, NPCs, pedestrians, bicycle, seat + ik (posing riders),
                            parts (lamps, mirrors, plates…), vehicles (models), traffic (other
                            drivers), drive (you at the wheel), evicted (whose it was), cows
@@ -85,6 +89,19 @@ src/
   ui/map.ts                minimap, full map, street names, directions
   ui/joystick.ts           floating thumb-stick for touch screens
 ```
+
+### Rebuilding the map
+
+```bash
+pip install overturemaps pyarrow shapely numpy mapbox_earcut
+for t in building segment water land land_use infrastructure; do
+  overturemaps download --bbox=80.218,12.993,80.300,13.092 -f geoparquet --type=$t -o data/$t.parquet
+done
+python scripts/map/build-map.py data public/map
+```
+
+To add a landmark, give it a place in `scripts/map/landmarks.json` and a model in `src/world/landmarks.ts`. The map files
+stay under the ODbL and the OpenStreetMap credit must stay visible.
 
 ### Rebuilding the people
 
@@ -101,9 +118,8 @@ Textures: `python scripts/build-surfaces.py <ambientCG folders> <sky.hdr> public
 ### Adding a person
 
 Append to `PEOPLE` in `src/data/people.ts`. `look.model` picks an outfit
-(`m-tee`, `m-veshti`, `w-saree`, `w-kurti`, …) with optional `top` and `bottom` cloth dyes and a `skin` tone. `spot` is either a sidewalk spot
-`{ block: [bx, bz], side: 'n'|'s'|'e'|'w', t: 0..1 }` (blocks are a 7×7 grid,
-west→east, north→south) or an exact `{ at: [x, z], facing }`.
+(`m-tee`, `m-veshti`, `w-saree`, `w-kurti`, …) with optional `top` and `bottom` cloth dyes and a `skin` tone. `spot` is a real
+latitude and longitude with the name of the place; they stand on the nearest free ground.
 
 ## Claude Code skill
 
@@ -118,5 +134,5 @@ only the written spec is committed.
 - Real profiles from a backend (the schema mirrors a typical `profiles` table)
 - Footstep audio per surface (road, sand, grass), ambient sea and traffic sound
 - Rooms behind shop windows
-- More districts: Besant Nagar, Adyar, Central; metro line on a viaduct
+- Mapped building heights and names of public buildings; flyovers above ground level
 - Day/night cycle with lit windows; Margazhi kolams on doorsteps

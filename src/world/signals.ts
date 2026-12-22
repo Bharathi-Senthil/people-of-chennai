@@ -67,10 +67,10 @@ export class Signals {
     const p = { x: 0, z: 0, dx: 0, dz: 0 };
     const near: Array<{ d: number; far: number }> = [];
     for (const e of s.within(x - 240, z - 240, x + 240, z + 240)) {
-      if (s.cls[e] > Road.Tertiary || s.length[e] < 16) continue;
+      if (s.cls[e] > Road.Tertiary) continue;
       for (const d of s.oneway[e] ? [e * 2] : [e * 2, e * 2 + 1]) {
         const n = s.end(d);
-        if (!s.signal[n] || s.out[n].length < 2) continue;
+        if (!s.signalled(d)) continue;
         near.push({ d, far: Math.hypot(s.nodeX[n] - x, s.nodeZ[n] - z) });
       }
     }
@@ -81,7 +81,7 @@ export class Signals {
     for (let i = 0; i < count; i++) {
       const { d } = near[i];
       const w = s.width[d >> 1];
-      s.sample(d, s.length[d >> 1] - w / 2 - 6.6, p);
+      s.sample(d, Math.max(0.5, s.length[d >> 1] - w / 2 - 6.6), p);
       // On the near left corner (traffic keeps left), facing the drivers.
       const off = w / 2 + 0.55;
       o.position.set(p.x + p.dz * off, 0.1, p.z - p.dx * off);

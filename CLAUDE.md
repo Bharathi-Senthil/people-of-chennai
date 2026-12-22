@@ -1,6 +1,6 @@
 # People of Chennai: notes for Claude
 
-- Stack: Three.js + TypeScript (strict) + Vite. No frameworks. The city is procedural with CC0 scanned surfaces
+- Stack: Three.js + TypeScript (strict) + Vite. No frameworks. Buildings are dressed procedurally with CC0 scanned surfaces
   (`public/textures/`, `scripts/build-surfaces.py`); people are MakeHuman (CC0) with 100STYLE motion (CC BY 4.0: keep the
   credit in the About box), built by `scripts/people/`.
   Only add third-party assets with a verified licence (CC0 preferred) and record them in `CREDITS.md`.
@@ -10,7 +10,10 @@
   It also rides the bicycle. Without a GPU the app uses a lighter setup; add `?quality=2` to see the full look.
   SwiftShader runs at a few fps, so wait on state (`window.__poc()`), not on fixed sleeps.
 - In `npm run dev`, `window.__app` exposes the App for debugging (camera, player, follow rig).
-- World conventions: metres; +X east (towards the sea), +Z south; characters face +Z at rotation 0. Traffic drives on the left.
+- The city is the real central Chennai at 1:1, streamed from `public/map/` (OpenStreetMap/Overture, ODbL: keep the credit
+  visible on the map and in About). Rebuild with `scripts/map/build-map.py`; never hand-edit the files. Things that move ask
+  `terrain` for height and access, `Streets` for roads, `Colliders` for walls; nothing may assume a grid of blocks.
+- World conventions: metres from the Kapaleeshwarar temple; +X east (towards the sea), +Z south; characters face +Z at rotation 0. Traffic drives on the left.
 - People: `HumanLibrary` loads/clones models; `Human.update(dt, speed)` blends idle/walk/run and advances steps by
   distance. Vertex colours are dye masks (R top, G bottom, B skin). `Human.pose` runs after the clips; `seat.ts` uses it
   with IK to seat people on vehicles. Never share a skeleton between meshes unless their bind matrices match.
@@ -23,8 +26,8 @@
 - UI: glass panels, one accent colour, no all-caps. `body.touch` switches to the phone layout; check both.
 - Avoid coplanar faces (z-fighting flicker): offset overlapping boxes by a couple of cm or stop them short at corners.
   The sun's shadow camera is snapped to its texel grid; keep that when changing lights.
-- Static geometry goes through `MeshBuilder` (merged per material, vertex colours; city blocks are flushed in 2x2-block
-  chunks for culling). Facades use a 4-bay texture atlas whose alpha is a paint mask (wall takes the vertex colour,
+- Tile geometry is made in `tiles.worker.ts` (no DOM, no materials there); landmarks and vehicles go through `MeshBuilder`
+  (merged per material, vertex colours). Facades use a 4-bay texture atlas whose alpha is a paint mask (wall takes the vertex colour,
   windows keep theirs). Leaves/fronds are alpha-tested cards with a two-sided normal patch, wind sway and a dithered
   fade near the camera; keep vertex counts in mind (a street view is ~1.5M triangles with shadows). Every solid thing the player
   can bump into needs a `colliders.add*` call with a height (the camera uses heights to stay out of buildings).

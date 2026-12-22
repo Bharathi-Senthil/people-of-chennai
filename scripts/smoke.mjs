@@ -101,12 +101,21 @@ try {
   // Map: opens, a tap sets a route, closes.
   await page.keyboard.press('KeyM');
   await page.locator('#map').waitFor({ state: 'visible', timeout: 5000 });
-  await page.mouse.click(520, 120);
+  await page.mouse.click(760, 560);
   await page.locator('#map-route').waitFor({ state: 'visible', timeout: 10_000 });
   await page.screenshot({ path: join(out, '03-map.png') });
   await page.keyboard.press('KeyM');
   await page.locator('#guide').waitFor({ state: 'visible', timeout: 10_000 });
   check(true, 'map opens, sets a route and shows the distance');
+
+  // Fast travel: Marina Beach is a real 2.8 km away.
+  await page.keyboard.press('KeyM');
+  await page.locator('#map-places button', { hasText: 'Marina Beach' }).click();
+  await page.locator('#map-pop [data-do=go]').click();
+  await page.waitForFunction(() => !window.__poc().travelling && window.__poc().area === 'Marina Beach', null, { timeout: 60_000 }).catch(() => {});
+  check((await poc()).area === 'Marina Beach', `fast travel reaches Marina Beach (${(await poc()).area})`);
+  await sleep(500);
+  await page.screenshot({ path: join(out, '03-marina.png') });
 
   const w0 = await poc();
   await page.keyboard.down('KeyW');
@@ -117,7 +126,7 @@ try {
 
   await page.locator('#met').click();
   await page.locator('#directory li .go').first().click();
-  await page.locator('#card').waitFor({ state: 'visible', timeout: 5000 });
+  await page.locator('#card').waitFor({ state: 'visible', timeout: 60_000 });
   const name = await page.locator('.card-name').textContent();
   check(!!name, `directory "Go" opens a profile card (${name})`);
   await page.locator('#say-hi').click();
@@ -197,7 +206,7 @@ try {
   // Walk up to someone via the directory, close the card, then tap the prompt to meet again.
   await mob.locator('#met').tap();
   await mob.locator('#directory li .go').nth(1).tap();
-  await mob.locator('#card').waitFor({ state: 'visible', timeout: 5000 });
+  await mob.locator('#card').waitFor({ state: 'visible', timeout: 60_000 });
   await mob.locator('#card .close').tap();
   await mob.locator('#prompt').waitFor({ state: 'visible', timeout: 3000 });
   await mob.locator('#prompt').tap();

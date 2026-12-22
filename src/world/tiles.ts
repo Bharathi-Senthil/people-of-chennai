@@ -205,6 +205,11 @@ export class City {
     this.greenery.remove(t.key, this.colliders);
   }
 
+  /** Has the ground at a point loaded? */
+  has(x: number, z: number) {
+    return this.tiles.has(`${Math.floor(x / T)},${Math.floor(z / T)}`);
+  }
+
   ground(x: number, z: number): Ground {
     const t = this.tiles.get(`${Math.floor(x / T)},${Math.floor(z / T)}`);
     if (!t) return x > this.geo.coast(z) ? Ground.Ocean : Ground.Dirt;

@@ -484,9 +484,9 @@ function makeDetail(t: Tile) {
       }
     }
     // Zebra crossings and stop lines at signals.
-    for (const [node, d] of [[streets.to[e], e * 2], [streets.from[e], e * 2 + 1]] as const) {
-      if (!streets.signal[node] || !big || len < 16 || streets.out[node].length < 2) continue;
+    for (const d of [e * 2, e * 2 + 1]) {
       const s = len - w / 2 - 4.2;
+      if (s < 0 || !streets.signalled(d)) continue;
       streets.sample(d, s, p);
       if (!own(p.x, p.z)) continue;
       for (let k = -w / 2 + 0.7; k < w / 2 - 0.3; k += 1.05) mark(p.x - p.dz * k, p.z + p.dx * k, p.dx, p.dz, 2.6, 0.5, '#F2F2EA');

@@ -11,7 +11,7 @@
   {"id": "ripon", "name": "Ripon Building", "at": [13.08189, 80.27158], "area": "building", "icon": "🏛️", "clear": true},
   {"id": "victoriahall", "name": "Victoria Public Hall", "at": [13.082, 80.27264], "area": "building", "icon": "🎭", "clear": true},
   {"id": "central", "name": "Chennai Central Station", "at": [13.08275, 80.27545], "box": [112, 27, -0.155], "margin": 26, "icon": "🚉", "clear": true},
-  {"id": "egmore", "name": "Chennai Egmore Station", "at": [13.0777, 80.2613], "area": "building", "biggest": 90, "icon": "🚉", "clear": true},
+  {"id": "egmore", "name": "Chennai Egmore Station", "at": [13.07782, 80.26147], "area": "building", "icon": "🚉", "clear": true},
   {"id": "highcourt", "name": "Madras High Court", "at": [13.08675, 80.28795], "area": "building", "biggest": 90, "icon": "⚖️", "clear": true},
   {"id": "stmarys", "name": "St. Mary's Church", "at": [13.07877, 80.28667], "area": "building", "icon": "⛪", "clear": true},
   {"id": "fort", "name": "Fort St. George", "at": [13.07975, 80.28701], "area": "building", "icon": "🏰", "clear": true},

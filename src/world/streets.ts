@@ -98,6 +98,11 @@ export class Streets {
     return set;
   }
 
+  /** Does traffic along this directed edge meet a signal at its end? Not inside a junction, whose nodes are all signalled. */
+  signalled(d: number) {
+    return this.signal[this.end(d)] === 1 && !this.signal[this.start(d)] && this.cls[d >> 1] <= Road.Tertiary && this.out[this.end(d)].length > 1;
+  }
+
   /** End node of a directed edge. */
   end(d: number) {
     return d & 1 ? this.from[d >> 1] : this.to[d >> 1];

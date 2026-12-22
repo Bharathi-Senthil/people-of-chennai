@@ -49,6 +49,8 @@ export interface Vehicle {
   pitch: number;
   phase: number;
   steer: number;
+  /** Metres left of the centre line; drifts to suit each street. */
+  off: number;
   /** Seconds spent waiting for a clear junction. */
   wait: number;
   /** Eases a newcomer in from nothing. */
@@ -95,7 +97,7 @@ export class Traffic {
       for (let index = 0; index < count; index++) {
         this.vehicles.push({
           kind, index, d: -1, s: 0, plan: [], prev: -1, v: 0, a: 0, top: TOP[kind] * this.rng.range(0.82, 1.1), spin: 0, pitch: 0, phase: this.rng.next() * 10,
-          steer: 0, wait: 0, grown: 0, x: 1e6, z: 1e6, heading: 0,
+          steer: 0, off: 2, wait: 0, grown: 0, x: 1e6, z: 1e6, heading: 0,
         });
       }
     }
@@ -148,9 +150,9 @@ export class Traffic {
       const dist = Math.hypot(p.x - x, p.z - z);
       if (dist < near || dist > SPAWN_FAR) continue;
       if (this.vehicles.some((o) => o !== v && o.d >= 0 && Math.hypot(o.x - p.x, o.z - p.z) < 6 + (this.length(o) + this.length(v)) / 2)) continue;
-      Object.assign(v, { d, s: at, plan: [], prev: -1, v: v.top * 0.5, a: 0, wait: 0, grown: 0, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz) });
+      Object.assign(v, { d, s: at, plan: [], prev: -1, v: v.top * 0.5, a: 0, wait: 0, grown: 0, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), off: this.offset(v.kind, v.index, e) });
       this.think(v);
-      this.pose(v);
+      this.pose(v, Infinity);
       return;
     }
     v.x = v.z = 1e6;
@@ -192,16 +194,17 @@ export class Traffic {
   /** How far left of the centre line a kind of vehicle keeps. */
   private offset(kind: Kind, index: number, e: number) {
     const w = this.streets.width[e];
-    if (this.streets.oneway[e]) return w >= 7 ? (index % 2 ? w / 4 : -w / 4) + (kind === 'scooter' ? 0.5 : 0) : kind === 'scooter' ? w * 0.22 : 0;
-    return Math.min(3.1, w / 4) + (kind === 'scooter' && w >= 7 ? 0.8 : 0);
+    const two = kind === 'scooter';
+    if (this.streets.oneway[e]) return w < 7 ? (two ? w * 0.22 : 0) : two ? w / 2 - 0.55 : index % 2 ? w / 4 - 0.25 : -w / 4;
+    const lane = Math.min(3.1, w / 4);
+    return two && w >= 7 ? Math.min(w / 2 - 0.45, lane + 1.4) : lane;
   }
 
   private q = { x: 0, z: 0, dx: 0, dz: 0 };
   private lanePoint(v: Vehicle, d: number, s: number, out: { x: number; z: number; dx: number; dz: number }) {
     this.streets.sample(d, s, out);
-    const o = this.offset(v.kind, v.index, d >> 1);
-    out.x += out.dz * o;
-    out.z -= out.dx * o;
+    out.x += out.dz * v.off;
+    out.z -= out.dx * v.off;
     return out;
   }
 
@@ -251,19 +254,23 @@ export class Traffic {
 
   private f = { x: 0, z: 0 };
   private r = { x: 0, z: 0 };
-  private pose(v: Vehicle) {
+  /** Puts the vehicle on its path. `step` is how far it has just rolled: position and heading ease in with distance, like a real wheelbase. */
+  private pose(v: Vehicle, step: number) {
+    v.off += (this.offset(v.kind, v.index, v.d >> 1) - v.off) * (1 - Math.exp(-Math.min(step, 50) * 0.12));
     const h = v.kind === 'bus' ? 2.9 : v.kind === 'scooter' ? 0.63 : v.kind === 'auto' ? 0.95 : 1.25;
     this.path(v, v.s + h, this.f);
     this.path(v, v.s - h, this.r);
-    v.x = (this.f.x + this.r.x) / 2;
-    v.z = (this.f.z + this.r.z) / 2;
+    const near = 1 - Math.exp(-step * 0.9);
+    v.x += ((this.f.x + this.r.x) / 2 - v.x) * near;
+    v.z += ((this.f.z + this.r.z) / 2 - v.z) * near;
     const dx = this.f.x - this.r.x;
     const dz = this.f.z - this.r.z;
     if (dx * dx + dz * dz > 0.01) {
       const was = v.heading;
-      v.heading = Math.atan2(dx, dz);
-      const turn = Math.atan2(Math.sin(v.heading - was), Math.cos(v.heading - was));
-      v.steer += (THREE.MathUtils.clamp(turn * 12, -0.5, 0.5) - v.steer) * 0.15;
+      const want = Math.atan2(dx, dz);
+      const turn = Math.atan2(Math.sin(want - was), Math.cos(want - was)) * (1 - Math.exp(-step * 0.7));
+      v.heading = was + turn;
+      v.steer += (THREE.MathUtils.clamp((turn / Math.max(step, 0.02)) * h * 2, -0.5, 0.5) - v.steer) * (1 - Math.exp(-step * 1.5));
     }
   }
 
@@ -308,7 +315,7 @@ export class Traffic {
       const n = st.end(d);
       const next = chain[i + 1];
       if (next === undefined) see(end - nose - 2, 0); // nowhere to go
-      else if (st.signal[n] && st.cls[e] <= Road.Tertiary && st.length[e] >= 16) {
+      else if (st.signalled(d)) {
         const line = end - st.width[e] / 2 - 6.8 - nose;
         const light = line > -1.2 ? this.signals.state(d) : 'green';
         if (light === 'red' || (light === 'amber' && line > (v.v * v.v) / 6)) see(Math.max(line, 0.05), 0);
@@ -436,7 +443,7 @@ export class Traffic {
             this.think(v);
           } else if (Math.hypot(v.x - at.x, v.z - at.z) >= 60) v.d = -1;
         }
-        if (v.d >= 0) this.pose(v);
+        if (v.d >= 0) this.pose(v, step);
       }
       // Junctions are free again once their user has left.
       for (const [n, o] of this.busy) {

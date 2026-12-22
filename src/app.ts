@@ -318,7 +318,7 @@ export class App {
   /** Once their street has loaded, stands people on free ground beside the road rather than in a wall or in traffic. */
   private settle() {
     for (const n of this.npcs) {
-      if (this.settled.has(n) || Math.hypot(n.position.x - this.focusOrSpawn.x, n.position.z - this.focusOrSpawn.z) > 260) continue;
+      if (this.settled.has(n) || !this.city.has(n.position.x, n.position.z) || Math.hypot(n.position.x - this.focusOrSpawn.x, n.position.z - this.focusOrSpawn.z) > 260) continue;
       this.settled.add(n);
       const free = this.freeSpot(n.position.x, n.position.z, 0.7);
       n.position.x = free.x;
@@ -334,9 +334,16 @@ export class App {
       const a = k * 2.4;
       const d = Math.sqrt(k) * 1.5;
       const p = { x: x + Math.cos(a) * d, z: z + Math.sin(a) * d };
-      if (this.city.open(p.x, p.z) && this.city.ground(p.x, p.z) !== Ground.Road && !this.colliders.blocked(p.x, p.z, r)) return p;
+      if ([[0, 0], [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]].every(([u, v]) => this.city.open(p.x + u, p.z + v)) && this.city.ground(p.x, p.z) !== Ground.Road && !this.colliders.blocked(p.x, p.z, r)) return p;
     }
     return { x, z };
+  }
+
+  /** Is there an unbroken view between two points on the ground? */
+  private clearView(ax: number, az: number, bx: number, bz: number, r = 0.25) {
+    const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8);
+    for (let i = 0; i <= n; i++) if (this.colliders.occludes(ax + ((bx - ax) * i) / n, 1.6, az + ((bz - az) * i) / n, r)) return false;
+    return true;
   }
 
   private get focusOrSpawn() {
@@ -355,19 +362,34 @@ export class App {
 
   /** Goes to a famous place: the screen dims while that part of the city loads. */
   private async travel(m: Landmark) {
-    // Arrive in front of the place, on the nearest street if there is one, looking at it.
+    // Arrive in front of the place, as far back as its size asks for and the buildings opposite allow.
     const f = FRONT[m.id] ?? [0, 1];
     const n = Math.hypot(...f);
+    const base = Math.atan2(f[0] / n, f[1] / n);
     const deep = m.shape ? Math.max(...m.shape.map(([x, z]) => (x * f[0] + z * f[1]) / n)) : (m.size ?? 20);
-    const back = deep + Math.min(62, 24 + (m.long ?? 20) * 0.3);
-    const p = { x: m.x + (f[0] / n) * back, z: m.z + (f[1] / n) * back };
-    const road = this.streets.nearest(p.x, p.z, 42);
+    const wish = 20 + Math.min(46, (m.long ?? 24) * 0.42);
+    const at = (turn: number, back: number) => ({ x: m.x + Math.sin(base + turn) * (deep + back), z: m.z + Math.cos(base + turn) * (deep + back) });
     const onBeach = m.id === 'marina' || m.id === 'elliots';
-    const s = onBeach ? { x: m.x - 30, z: m.z } : road.edge >= 0 && Math.hypot(road.x - m.x, road.z - m.z) > deep + 12 ? road : p;
-    await this.arrive(s.x, s.z, onBeach ? Math.PI / 2 : Math.atan2(m.x - s.x, m.z - s.z), m.name);
+    if (onBeach) return void (await this.arrive(this.geo.coast(m.z) - 34, m.z, Math.PI / 2, m.name));
+    const hint = at(0, wish);
+    await this.arrive(hint.x, hint.z, base + Math.PI, m.name, () => {
+      let best = { ...hint, score: -Infinity };
+      for (const turn of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8]) {
+        for (let back = 10; back <= wish + 12; back += 4) {
+          const p = at(turn, back);
+          if (!this.city.open(p.x, p.z) || this.colliders.blocked(p.x, p.z, 0.8)) continue;
+          const near = at(turn, 2);
+          if (!this.clearView(p.x, p.z, near.x, near.z)) break;
+          const score = -Math.abs(back - wish) - Math.abs(turn) * 14 - (this.city.ground(p.x, p.z) === Ground.Road ? 3 : 0);
+          if (score > best.score) best = { ...p, score };
+        }
+      }
+      return { x: best.x, z: best.z, heading: Math.atan2(m.x - best.x, m.z - best.z) };
+    });
   }
 
-  private async arrive(x: number, z: number, heading: number, name: string) {
+  /** Loads a part of the city and stands there. `pick` may choose the exact spot once it has loaded. */
+  private async arrive(x: number, z: number, heading: number, name: string, pick?: () => { x: number; z: number; heading: number }) {
     if (this.travelling || !this.player) return false;
     if (this.riding || this.drive) this.getOff();
     this.travelling = true;
@@ -377,7 +399,9 @@ export class App {
       await new Promise((r) => setTimeout(r, REDUCED ? 0 : 320));
       await this.city.prepare(x, z);
       this.landmarks.update(x, z, 5, 700);
-      const p = this.freeSpot(x, z, 0.5);
+      const spot = pick?.();
+      if (spot) heading = spot.heading;
+      const p = spot ?? this.freeSpot(x, z, 0.5);
       this.player.teleport(p.x, p.z, heading);
       this.traffic!.scatter(p.x, p.z);
       this.pedestrians!.scatter(p.x, p.z);
@@ -390,6 +414,7 @@ export class App {
       this.follow.pitch = -0.03;
       this.follow.distance = 6.5;
       this.follow.target.copy(this.player.position).add(new THREE.Vector3(0, 1.4, 0));
+      this.follow.roomiest([0, 0.35, -0.35, 0.8, -0.8].map((o) => heading + Math.PI + o));
       this.follow.snap();
       this.lights.follow(this.player.position);
       this.map.setTarget(null);
@@ -852,7 +877,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     this.talkingTo = npc;
     this.ui.openCard(
       p,
-      `${p.spot.place}, ${this.areaAt(npc.position.x, npc.position.z)}`,
+      p.spot.place === this.areaAt(npc.position.x, npc.position.z) ? p.spot.place : `${p.spot.place}, ${this.areaAt(npc.position.x, npc.position.z)}`,
       this.met.has(p.id),
       () => {
         npc.character.wave();
@@ -880,12 +905,21 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     if (!npc || !this.player) return;
     if (this.riding || this.drive) this.getOff();
     if (npc.position.distanceTo(this.player.position) > 200 && !(await this.arrive(npc.position.x, npc.position.z, 0, person.spot.place))) return;
-    const f = npc.baseFacing;
-    const p = this.freeSpot(npc.position.x + Math.sin(f) * 2.4, npc.position.z + Math.cos(f) * 2.4, 0.35);
-    const heading = Math.atan2(npc.position.x - p.x, npc.position.z - p.z);
-    this.player.teleport(p.x, p.z, heading);
-    // Over the shoulder, so both faces are in view beside the card.
-    this.follow.yaw = heading + Math.PI - 0.6;
+    // Stand where there is room for both people and a camera over the shoulder that sees both faces.
+    const n = npc.position;
+    let best = { score: -1, x: n.x + Math.sin(npc.baseFacing) * 2.4, z: n.z + Math.cos(npc.baseFacing) * 2.4, yaw: npc.baseFacing };
+    for (let k = 0; k < 12; k++) {
+      const a = npc.baseFacing + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 6;
+      const p = { x: n.x + Math.sin(a) * 2.4, z: n.z + Math.cos(a) * 2.4 };
+      if (!this.city.open(p.x, p.z) || this.colliders.blocked(p.x, p.z, 0.3)) continue;
+      for (const o of [-0.6, 0.6]) {
+        const c = { x: p.x + Math.sin(a + o) * 4, z: p.z + Math.cos(a + o) * 4 };
+        const score = (this.clearView(p.x, p.z, c.x, c.z, 0.6) ? 2 : 0) + (this.clearView(n.x + Math.sin(a) * 0.7, n.z + Math.cos(a) * 0.7, c.x, c.z, 0.3) ? 2 : 0) + (this.city.ground(p.x, p.z) === Ground.Road ? 0 : 0.6) - k * 0.05;
+        if (score > best.score) best = { score, ...p, yaw: a + o };
+      }
+    }
+    this.player.teleport(best.x, best.z, Math.atan2(n.x - best.x, n.z - best.z));
+    this.follow.yaw = best.yaw;
     this.follow.pitch = 0.12;
     this.follow.distance = Math.min(this.follow.distance, 4.2);
     this.follow.target.copy(this.player.position).add(new THREE.Vector3(0, 1.4, 0));

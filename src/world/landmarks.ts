@@ -117,6 +117,19 @@ class Site {
     return this.add(new THREE.ExtrudeGeometry(s, { depth: len, bevelEnabled: false }).translate(-z, y, -len / 2).rotateY(Math.PI / 2), color, 'roofTiles');
   }
 
+  /** The outermost corners of the real outline, pulled `inset` metres in, in the site's frame. */
+  corners(n: number, apart: number, inset: number) {
+    const far = this.mark.shape!.map(([x, z]) => ({ x, z, r: Math.hypot(x, z) })).sort((p, q) => q.r - p.r);
+    const chosen: typeof far = [];
+    for (const p of far) if (chosen.length < n && chosen.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > apart)) chosen.push(p);
+    const back = this.m.clone().invert();
+    return chosen.map((p) => {
+      const k = 1 - inset / p.r;
+      const v = new THREE.Vector3(this.mark.x + p.x * k, 0, this.mark.z + p.z * k).applyMatrix4(back);
+      return { x: v.x, z: v.z };
+    });
+  }
+
   spire(x: number, y: number, z: number, r: number, h: number, color: string, seg = 8) {
     this.add(new THREE.CylinderGeometry(0.02, r, h, seg).translate(x, y + h / 2, z), color);
     this.box(0.12, 1.5, 0.12, x, y + h - 0.2, z, '#d9a93a', 'chrome').box(0.8, 0.12, 0.12, x, y + h + 0.7, z, '#d9a93a', 'chrome');
@@ -500,7 +513,7 @@ const S: [number, number] = [0, 1];
 
 /** Which way each place faces: where to stand to see it. */
 export const FRONT: Record<string, [number, number]> = {
-  kapali: E, tank: E, parthasarathy: E, santhome: E, lighthouse: E, cathedral: W, stmarys: W, velankanni: E, vivekananda: E, senate: E, chepaukpalace: E, ripon: S, victoriahall: S,
+  kapali: E, tank: E, parthasarathy: E, santhome: W, lighthouse: E, cathedral: W, stmarys: W, velankanni: E, vivekananda: E, senate: E, chepaukpalace: E, ripon: S, victoriahall: S,
   central: S, egmore: S, highcourt: S, fort: E, napier: [0.6, 0.8], valluvar: E, lic: S, museum: S, annamemorial: W, mgrmemorial: W, labour: W, gandhi: W, warmemorial: N, schmidt: E, stadium: E,
 };
 
@@ -580,7 +593,7 @@ const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo
     s.add(cylAt(1.7, 1.7, 2.8, 0, 40.3, 0, 20), '#cfe4ea', 'window').add(cylAt(0.6, 0.6, 1.8, 0, 40.7, 0, 14), '#fff3c4', 'glow').dome(0, 43.1, 0, 1.9, '#C22A24', { drum: 0.12 });
     s.solid(18, 18, 0, 0, 45);
   },
-  santhome: (b, c, m) => church(new Site(b, c, m, E, true), { tower: 27, spire: 20, nave: 13 }),
+  santhome: (b, c, m) => church(new Site(b, c, m, W, true), { tower: 27, spire: 20, nave: 13 }),
   cathedral: (b, c, m) => church(new Site(b, c, m, W, true), { tower: 24, spire: 18, portico: true, nave: 11 }),
   stmarys: (b, c, m) => church(new Site(b, c, m, W, true), { tower: 17, spire: 14, nave: 9, roof: '#8f8a80' }),
   velankanni: (b, c, m) => church(new Site(b, c, m, E, true), { tower: 19, spire: 11, two: true, nave: 11, roof: '#2f6fa3' }),
@@ -630,7 +643,7 @@ const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo
     for (let i = 0; i < 4; i++) for (const x of [-2.2, 2.2]) s.add(new THREE.ShapeGeometry(archShape(2, 4.4, false), 1).translate(x, 17.8, 5.04).rotateY((i * Math.PI) / 2).translate(0, 0, z), '#39434a', 'window');
     s.clock(0, 27, z, 5.02, 1.9).box(7.4, 4.5, 7.4, 0, 31.1, z, '#f4f1e8').box(8.2, 0.5, 8.2, 0, 35.4, z, '#ffffff').dome(0, 35.9, z, 3.3, '#e9e4d6', { onion: 0.2, drum: 0.3, ribs: 12, trim: '#ffffff' });
     for (const x of [-1, 1]) for (const k of [-1, 1]) s.chhatri(x * 4.4, 31.1, z + k * 4.4, 0.95, '#ffffff', '#e9e4d6', 0.3);
-    for (const x of [-1, 1]) s.dome(x * (s.w / 2 - 6), 16.5, z + 2, 3, '#e9e4d6', { drum: 0.5, trim: '#ffffff' });
+    for (const p of s.corners(4, 26, 5.5)) s.box(6.4, 3, 6.4, p.x, 15.5, p.z, '#f4f1e8').dome(p.x, 18.5, p.z, 2.8, '#e9e4d6', { drum: 0.5, trim: '#ffffff' });
     for (let i = -3; i <= 3; i++) s.add(cylAt(0.45, 0.5, 6, i * 2.6, 0, s.d / 2 + 2.6, 16), '#ffffff', 'smooth');
     s.box(20, 0.8, 5, 0, 6, s.d / 2 + 1.6, '#ffffff');
   },
@@ -680,16 +693,9 @@ const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo
   highcourt(b, c, m) {
     const s = new Site(b, c, m, S);
     civic(s, { h: 15, floors: 3, wall: '#a5482f', trim: STONE, pointed: true, cusps: true, bay: 4.6, crenels: true });
-    const pts = m.shape!;
-    // Domes at the outermost corners of the real outline.
-    const far = pts.map(([x, z]) => ({ x, z, r: Math.hypot(x, z) })).sort((p, q) => q.r - p.r);
-    const chosen: typeof far = [];
-    for (const p of far) if (chosen.length < 8 && chosen.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 34)) chosen.push(p);
-    const flat = new Site(b, c, { ...m, angle: 0 }, S);
-    for (const p of chosen) {
-      const k = 1 - 5.5 / p.r;
-      flat.box(9, 6, 9, p.x * k, 15, p.z * k, '#a5482f').box(9.8, 0.6, 9.8, p.x * k, 20.6, p.z * k, STONE).dome(p.x * k, 21.2, p.z * k, 3.9, '#b5472e', { onion: 0.7, drum: 0.45, ribs: 12, trim: STONE });
-      for (const a of [-1, 1]) for (const e of [-1, 1]) flat.chhatri(p.x * k + a * 3.9, 21.1, p.z * k + e * 3.9, 0.8, STONE, '#b5472e');
+    for (const p of s.corners(8, 34, 5.5)) {
+      s.box(9, 6, 9, p.x, 15, p.z, '#a5482f').box(9.8, 0.6, 9.8, p.x, 20.6, p.z, STONE).dome(p.x, 21.2, p.z, 3.9, '#b5472e', { onion: 0.7, drum: 0.45, ribs: 12, trim: STONE });
+      for (const a of [-1, 1]) for (const e of [-1, 1]) s.chhatri(p.x + a * 3.9, 21.1, p.z + e * 3.9, 0.8, STONE, '#b5472e');
     }
     // The minaret that carried the city's second lighthouse, 57 m.
     s.box(12, 24, 12, 0, 0, 0, '#a5482f', 'flat', [0.86, 1]).box(13, 0.8, 13, 0, 23.6, 0, STONE);
@@ -863,7 +869,7 @@ const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo
       for (let q = 0; q < 24; q++) s.add(new THREE.CylinderGeometry(0.5, 0.5, 0.3, 12).rotateX(Math.PI / 2).translate(-3.6 + (q % 6) * 1.44, -2.1 + Math.floor(q / 6) * 1.4, 0.4), '#fbf6e2', 'lamp', at);
     }
   },
-  marina: (b, c, m, geo) => beach(b, c, m, geo, 90, 420),
+  marina: (b, c, m, geo) => beach(b, c, m, geo, 62, 520),
   elliots: (b, c, m, geo) => beach(b, c, m, geo, 45, 260),
 };
 

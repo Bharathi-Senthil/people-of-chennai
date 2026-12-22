@@ -164,6 +164,21 @@ export class FollowCamera {
     return this.distance;
   }
 
+  /** Turns to whichever of these directions has the most room behind the target. */
+  roomiest(yaws: number[]) {
+    let best = -1;
+    let pick = yaws[0];
+    for (const y of yaws) {
+      this.yaw = y;
+      const d = this.clearDistance(this.target);
+      if (d > best + 0.4) {
+        best = d;
+        pick = y;
+      }
+    }
+    this.yaw = pick;
+  }
+
   /** Where the camera wants to be for a target (obstacle-aware). */
   desired(out = new THREE.Vector3(), target = this.smoothTarget) {
     return out.copy(target).addScaledVector(this.dir(), this.clearDistance(target));

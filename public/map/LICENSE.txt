@@ -1,0 +1,8 @@
+The files in this folder are made from OpenStreetMap and Overture Maps data by scripts/map/build-map.py.
+
+(c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+Overture Maps Foundation, https://overturemaps.org (building outlines also from Google Open Buildings and Microsoft)
+
+They are available under the Open Database License 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+Anyone may use them, and changed versions of this data must stay under the same licence. This covers the map data only,
+not the app's code or models. Keep the "(c) OpenStreetMap contributors" credit visible wherever the map is shown.
