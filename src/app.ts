@@ -4,15 +4,16 @@ import { COLORS, SEED } from './config';
 import { FollowCamera, Input } from './core/controls';
 import { isSoftwareRenderer } from './core/gpu';
 import { Pacer, Post, type Quality } from './core/post';
-import { PEOPLE, PLAYER_LOOK, type Person } from './data/people';
-import { Sound } from './core/sound';
-import { Bicycle } from './entities/bicycle';
+import { PEOPLE, type Person } from './data/people';
+import { Sound, engineOf } from './core/sound';
+import { OUTFITS, type Outfit } from './data/outfits';
 import { Drive, HANDLING } from './entities/drive';
 import { Evicted } from './entities/evicted';
 import { HumanLibrary } from './entities/humans';
 import { Npc } from './entities/npc';
 import { Pedestrians } from './entities/pedestrians';
 import { Player } from './entities/player';
+import { shades } from './entities/shades';
 import { Cows, Traffic, type Vehicle } from './entities/traffic';
 import { Colliders } from './world/colliders';
 import { Geo, inflate, mapUrl, type Landmark } from './world/geo';
@@ -22,6 +23,7 @@ import { terrain } from './world/terrain';
 import { City, Ground } from './world/tiles';
 import { SKY_TURN, Sea, createLights, createSky, skyLight } from './world/environment';
 import { createMaterials, decalTexture, shopSignTexture, windTime, type Materials } from './world/materials';
+import { Metro } from './world/metro';
 import { Signals } from './world/signals';
 import { Surfaces } from './world/surfaces';
 import { Joystick } from './ui/joystick';
@@ -31,8 +33,8 @@ import { UI } from './ui/ui';
 type Mode = 'loading' | 'intro' | 'transition' | 'play';
 
 const MEET_RADIUS = 4.5;
-const RIDE_RADIUS = 2.6;
 const MET_KEY = 'poc.met';
+const OUTFIT_KEY = 'poc.outfit';
 
 /** Phones and tablets: show the thumb-stick and spend less on pixels and shadows. */
 const COARSE = matchMedia('(pointer: coarse)').matches;
@@ -81,10 +83,12 @@ export class App {
   private spawn = { x: 0, z: 0, heading: 0 };
   private introLook = new THREE.Vector3(0, 12, 0);
   private travelling = false;
+  private metro!: Metro;
+  private outfit: Outfit = OUTFITS.find((o) => o.id === localStorage.getItem(OUTFIT_KEY)) ?? OUTFITS[0];
+  /** The camera has swung round to show the player's clothes. */
+  private dressing = false;
   private sky: THREE.Mesh;
-  private bike?: Bicycle;
   private signals?: Signals;
-  private riding = false;
   /** Set while the player is at the wheel of something from the traffic. */
   private drive: Drive | null = null;
   private evicted: Evicted[] = [];
@@ -152,6 +156,7 @@ export class App {
     this.ui.onPromptClick(() => this.nearest && !this.ui.cardOpen && this.meet(this.nearest));
     this.ui.onRide(() => this.toggleRide());
     this.ui.onHorn(() => this.horn());
+    this.ui.outfits(OUTFITS, this.outfit.id, (o) => void this.changeOutfit(o), (open) => (this.dressing = open));
     this.ui.onSound(() => this.sound.toggle(), this.sound.muted);
     const pin = document.createElement('div');
     pin.innerHTML = '<div class="pin"><span></span><i></i></div>';
@@ -200,7 +205,7 @@ export class App {
     // Fetch the people models while the city is being built.
     let peopleProgress = 0;
     const peopleReady = this.humans.preload(
-      [PLAYER_LOOK.model, ...PEOPLE.map((p) => p.look.model), ...Pedestrians.models, ...Traffic.models],
+      [this.outfit.look.model, ...PEOPLE.map((p) => p.look.model), ...Pedestrians.models, ...Traffic.models],
       (f) => (peopleProgress = f),
     );
     peopleReady.catch(() => {}); // surfaced when awaited below
@@ -255,15 +260,15 @@ export class App {
         this.cows = new Cows(SEED + 2, this.materials, this.cowSpots());
         this.traffic = new Traffic(SEED + 1, this.materials, this.humans, this.signals, streets, this.lite ? 0.3 : COARSE ? 0.7 : 1);
         this.traffic.scatter(spawn.x, spawn.z);
-        this.bike = new Bicycle(this.materials, colliders);
         const c = Math.cos(spawn.heading);
         const n = Math.sin(spawn.heading);
-        this.bike.place(spawn.x + c * 1.7 + n * 1.2, spawn.z - n * 1.7 + c * 1.2, spawn.heading + 1.2);
-        this.bike.setRider(null);
-        this.scene.add(this.signals.group, this.traffic.group, this.cows.group, this.bike.root);
+        this.traffic.park(spawn.x + c * 1.7 + n * 1.2, spawn.z - n * 1.7 + c * 1.2, spawn.heading + 1.2);
+        this.metro = new Metro(this.materials, colliders, this.geo.meta.metro, this.streets);
+        this.metro.settle(spawn.x, spawn.z, this.lite ? 200 : 500);
+        this.scene.add(this.signals.group, this.traffic.group, this.cows.group, this.metro.group);
         this.follow.colliders = colliders;
         this.map.build(this.city, this.geo, streets);
-        this.player = new Player(this.humans.create(PLAYER_LOOK), new THREE.Vector3(spawn.x, terrain.height(spawn.x, spawn.z), spawn.z), colliders);
+        this.player = new Player(this.dress(), new THREE.Vector3(spawn.x, terrain.height(spawn.x, spawn.z), spawn.z), colliders);
         this.player.teleport(spawn.x, spawn.z, spawn.heading);
         this.scene.add(this.player.object);
         for (const p of PEOPLE) {
@@ -295,6 +300,25 @@ export class App {
     }
     this.ui.setProgress(1, 'Vanakkam!');
     await nextFrame();
+  }
+
+  /** A new body in the chosen outfit. Its model must be loaded. */
+  private dress() {
+    const h = this.humans.create(this.outfit.look);
+    if (this.outfit.shades) h.wear('shades', shades(this.materials));
+    return h;
+  }
+
+  private async changeOutfit(o: Outfit) {
+    this.outfit = o;
+    localStorage.setItem(OUTFIT_KEY, o.id);
+    await this.humans.preload([o.look.model]);
+    if (this.outfit !== o || !this.player) return; // changed again meanwhile
+    if (this.drive) this.getOff();
+    this.scene.remove(this.player.object);
+    this.player.become(this.dress());
+    this.scene.add(this.player.object);
+    this.player.character.wave();
   }
 
   private cowSpots(): Array<[number, number]> {
@@ -363,10 +387,12 @@ export class App {
   /** Goes to a famous place: the screen dims while that part of the city loads. */
   private async travel(m: Landmark) {
     // Arrive in front of the place, as far back as its size asks for and the buildings opposite allow.
-    const f = FRONT[m.id] ?? [0, 1];
+    // A station is best seen from along its line, clear of the piers.
+    const stop = m.kind === 'metro' ? this.geo.meta.metro.stations.find((s) => s.x === m.x && s.z === m.z) : undefined;
+    const f = stop ? [Math.cos(stop.angle), Math.sin(stop.angle)] : (FRONT[m.id] ?? [0, 1]);
     const n = Math.hypot(...f);
     const base = Math.atan2(f[0] / n, f[1] / n);
-    const deep = m.shape ? Math.max(...m.shape.map(([x, z]) => (x * f[0] + z * f[1]) / n)) : (m.size ?? 20);
+    const deep = m.shape ? Math.max(...m.shape.map(([x, z]) => (x * f[0] + z * f[1]) / n)) : stop && stop.h > 5 ? 66 : (m.size ?? 20);
     const wish = 20 + Math.min(46, (m.long ?? 24) * 0.42);
     const at = (turn: number, back: number) => ({ x: m.x + Math.sin(base + turn) * (deep + back), z: m.z + Math.cos(base + turn) * (deep + back) });
     const onBeach = m.id === 'marina' || m.id === 'elliots';
@@ -374,24 +400,25 @@ export class App {
     const hint = at(0, wish);
     await this.arrive(hint.x, hint.z, base + Math.PI, m.name, () => {
       let best = { ...hint, score: -Infinity };
-      for (const turn of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8]) {
-        for (let back = 10; back <= wish + 12; back += 4) {
+      for (const turn of stop ? [0.2, -0.2, Math.PI - 0.2, Math.PI + 0.2, 0.4, -0.4, 0.8, -0.8, 1.57, -1.57] : [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8]) {
+        for (let back = stop ? -20 : 10; back <= wish + 12; back += 4) {
           const p = at(turn, back);
-          if (!this.city.open(p.x, p.z) || this.colliders.blocked(p.x, p.z, 0.8)) continue;
+          if (!this.city.open(p.x, p.z) || this.colliders.blocked(p.x, p.z, stop ? 3.5 : 0.8)) continue;
           const near = at(turn, 2);
           if (!this.clearView(p.x, p.z, near.x, near.z)) break;
-          const score = -Math.abs(back - wish) - Math.abs(turn) * 14 - (this.city.ground(p.x, p.z) === Ground.Road ? 3 : 0);
+          const score = -Math.abs(back - wish) - (stop ? 0 : Math.abs(turn) * 14) - (this.city.ground(p.x, p.z) === Ground.Road ? 3 : 0);
           if (score > best.score) best = { ...p, score };
         }
       }
       return { x: best.x, z: best.z, heading: Math.atan2(m.x - best.x, m.z - best.z) };
     });
+    if (m.kind === 'it' && m.floors) this.landmarks.welcome(m, this.focus.x, this.focus.z, Math.atan2(m.x - this.focus.x, m.z - this.focus.z));
   }
 
   /** Loads a part of the city and stands there. `pick` may choose the exact spot once it has loaded. */
   private async arrive(x: number, z: number, heading: number, name: string, pick?: () => { x: number; z: number; heading: number }) {
     if (this.travelling || !this.player) return false;
-    if (this.riding || this.drive) this.getOff();
+    if (this.drive) this.getOff();
     this.travelling = true;
     this.ui.veil(`Going to ${name}…`);
     this.player.setWalkTarget(null);
@@ -406,10 +433,10 @@ export class App {
       this.traffic!.scatter(p.x, p.z);
       this.pedestrians!.scatter(p.x, p.z);
       this.settle();
-      // The bicycle comes along.
+      // The scooty comes along.
       const b = this.freeSpot(p.x + Math.cos(heading) * 2.2, p.z - Math.sin(heading) * 2.2, 0.6);
-      this.bike!.place(b.x, b.z, heading + 0.6);
-      this.bike!.setRider(null);
+      this.traffic!.park(b.x, b.z, heading + 0.6);
+      this.metro.settle(p.x, p.z, 450);
       this.follow.yaw = heading + Math.PI;
       this.follow.pitch = -0.03;
       this.follow.distance = 6.5;
@@ -422,6 +449,7 @@ export class App {
       this.travelling = false;
       this.ui.veil(null);
     }
+    this.ui.setWhere(this.areaAt(this.focus.x, this.focus.z), this.streetAt(this.focus.x, this.focus.z));
     this.ui.toast(name);
     return true;
   }
@@ -466,6 +494,7 @@ export class App {
         this.settle();
       }
     }
+    this.metro?.update(dt, here.x, here.z);
     this.sea?.update(this.t, here.x, here.z);
     this.signals?.update(dt, here.x, here.z);
     this.traffic?.update(dt, this.onRoad(), this.camera, here);
@@ -501,9 +530,9 @@ export class App {
     this.labels.render(this.scene, this.camera);
   }
 
-  /** Where the viewer's character is, on foot or on the bicycle. */
+  /** Where the viewer's character is, on foot or at the wheel. */
   private get focus() {
-    return this.drive ? this.drive.position : this.riding ? this.bike!.position : this.player!.position;
+    return this.drive ? this.drive.position : this.player!.position;
   }
 
   /** Everyone drivers have to look out for. */
@@ -547,20 +576,22 @@ export class App {
   private updatePlay(dt: number) {
     const player = this.player!;
     if (this.drive) this.updateDrive(dt);
-    else if (this.riding) this.updateRide(dt);
     else {
       this.follow.applyInput(this.input.consumeDrag(), this.input.consumeZoom());
       if (!this.ui.cardOpen && !this.map.open && !this.ui.helpOpen && !this.travelling) player.update(dt, this.input, this.follow);
       else player.character.update(dt, 0);
       this.traffic!.resolve(player.position, 0.35);
-      this.follow.target.copy(player.position).add(new THREE.Vector3(0, 1.4, 0));
+      const tall = this.dressing ? 0.95 : 1.4;
+      this.follow.target.copy(player.position).add(new THREE.Vector3(0, tall, 0));
+      if (this.dressing) {
+        // Swing round to the front, close enough to see the clothes; drag still turns.
+        this.follow.settleTo(player.object.rotation.y + 0.45, 0.06, 3.1, dt);
+      }
       this.follow.update(dt);
       this.setLens(this.fov, 0.3, dt);
       this.post.speed = THREE.MathUtils.damp(this.post.speed, 0, 4, dt);
       const v = this.nearVehicle();
-      const bike = this.bike!.position.distanceTo(player.position) < RIDE_RADIUS;
-      if (this.ui.cardOpen || (!v && !bike)) this.ui.setRide('away');
-      else this.ui.setRide('near', bike ? 'cycle' : HANDLING[v!.kind].name);
+      this.ui.setRide(this.ui.cardOpen || !v ? 'away' : 'near', v ? HANDLING[v.kind].name : '');
     }
     this.lights.follow(this.focus);
 
@@ -586,7 +617,7 @@ export class App {
 
     const f = this.focus;
     if (this.frames % 12 === 0) this.ui.setWhere(this.areaAt(f.x, f.z), this.streetAt(f.x, f.z));
-    this.sound.ambience(THREE.MathUtils.smoothstep(f.x - this.geo.coast(f.z), -260, -15), this.drive ? Math.abs(this.drive.speed) : this.riding ? this.bike!.speed : 0);
+    this.sound.ambience(THREE.MathUtils.smoothstep(f.x - this.geo.coast(f.z), -260, -15), this.drive ? Math.abs(this.drive.speed) : 0);
     this.traffic!.reclaim(f, this.drive?.vehicle ?? null);
     this.map.update(this.mapState(), dt);
     const guide = this.map.target ? this.map.left : null;
@@ -599,15 +630,15 @@ export class App {
   }
 
   private mapState() {
-    const { camera, traffic, bike } = this;
+    const { camera, traffic } = this;
     const f = this.focus;
     const dir = camera.getWorldDirection(this.eye);
-    const heading = this.drive ? this.drive.pose.heading : this.riding ? bike!.heading : this.player!.object.rotation.y;
+    const heading = this.drive ? this.drive.pose.heading : this.player!.object.rotation.y;
     return {
       me: { x: f.x, z: f.z, heading },
       view: Math.atan2(dir.x, dir.z),
-      vehicles: traffic!.vehicles.filter((v) => v !== this.drive?.vehicle).map((v) => ({ ...traffic!.place(v), length: traffic!.fleet(v).length, kind: v.kind })),
-      bike: this.riding ? null : { x: bike!.position.x, z: bike!.position.z },
+      vehicles: traffic!.vehicles.filter((v) => v !== this.drive?.vehicle && !v.own).map((v) => ({ ...traffic!.place(v), length: traffic!.fleet(v).length, kind: v.kind })),
+      scooty: this.drive?.vehicle.own ? null : { x: traffic!.scooty.free!.x, z: traffic!.scooty.free!.z },
       people: this.npcs.map((n) => ({ id: n.person.id, name: n.person.name, role: n.person.role, met: this.met.has(n.person.id), x: n.position.x, z: n.position.z })),
     };
   }
@@ -617,8 +648,7 @@ export class App {
   }
 
   private horn() {
-    if (this.drive) this.sound.horn(this.drive.vehicle.kind === 'hatch' ? 'car' : this.drive.vehicle.kind);
-    else if (this.riding) this.sound.horn('bicycle');
+    if (this.drive) this.sound.horn(engineOf(this.drive.vehicle.kind));
   }
 
   /** Thumb-stick or keys as go (-1..1) and turn (-1..1). */
@@ -691,40 +721,6 @@ export class App {
     }
   }
 
-  private updateRide(dt: number) {
-    const bike = this.bike!;
-    const { keys, stick } = this.input;
-    let { go, turn, push } = this.wheel();
-    if (keys.has('Space')) go = -1;
-    const sprint = push > 0 ? push >= 0.95 && stick.y > 0.5 : keys.has('ShiftLeft') || keys.has('ShiftRight');
-    if (this.ui.cardOpen) [go, turn] = [-1, 0];
-    bike.update(dt, go, turn, sprint);
-    this.traffic!.resolve(bike.position, 0.45);
-    this.player!.character.update(dt, 0);
-    this.ui.setSpeed(bike.speed * 3.6, 36);
-
-    const drag = this.input.consumeDrag();
-    const zoom = this.input.consumeZoom();
-    const fast = THREE.MathUtils.smoothstep(bike.speed, 3.5, 9);
-    this.post.speed = THREE.MathUtils.damp(this.post.speed, fast * (this.firstPerson ? 1 : 0.7), 3, dt);
-    if (this.firstPerson) {
-      this.glance(drag, bike.speed > 0.5, dt);
-      bike.carrier.updateWorldMatrix(true, false);
-      bike.carrier.localToWorld(this.eye.set(0, 1.4, 0.03));
-      this.camera.position.copy(this.eye);
-      this.camera.rotation.set(-0.36 + this.look.pitch, bike.heading + Math.PI + this.look.yaw + bike.steer * 0.25, bike.lean * 0.55, 'YXZ');
-      this.setLens(this.fov + 22 + fast * 6, 0.08, dt);
-    } else {
-      this.follow.applyInput(drag, zoom);
-      this.follow.trail(bike.heading, 1.4 + bike.speed * 0.25, dt);
-      this.follow.target.copy(bike.position).add(new THREE.Vector3(0, 1.25, 0));
-      this.follow.update(dt, 14);
-      this.camera.rotateZ(bike.lean * 0.18);
-      this.setLens(this.fov + fast * 12, 0.3, dt);
-    }
-    this.lights.follow(bike.position);
-  }
-
   /** Eases the field of view; `near` changes at once. */
   private setLens(fov: number, near: number, dt: number) {
     const f = THREE.MathUtils.damp(this.camera.fov, fov, 4, dt);
@@ -736,31 +732,14 @@ export class App {
 
   /** The main button: gets on, in, off or out of whatever is at hand. */
   private toggleRide() {
-    const { bike, player } = this;
-    if (this.mode !== 'play' || !bike || !player || this.map.open) return;
-    if (this.drive || this.riding) this.getOff();
+    if (this.mode !== 'play' || !this.player || this.map.open) return;
+    if (this.drive) this.getOff();
     else {
       const v = this.nearVehicle();
-      if (bike.position.distanceTo(player.position) <= RIDE_RADIUS) this.getOnBike();
-      else if (v) this.takeVehicle(v);
-      else return;
+      if (!v) return;
+      this.takeVehicle(v);
     }
     this.look.yaw = this.look.pitch = 0;
-  }
-
-  private getOnBike() {
-    const bike = this.bike!;
-    const player = this.player!;
-    this.pendingMeet = null;
-    player.setWalkTarget(null);
-    bike.setRider(player.character);
-    const root = player.character.root;
-    bike.carrier.add(root);
-    root.position.set(0, 0, 0);
-    root.rotation.set(0, 0, 0);
-    this.riding = true;
-    this.follow.distance = 5.6;
-    this.ui.setRide('riding', 'cycle');
   }
 
   private takeVehicle(v: Vehicle) {
@@ -784,33 +763,19 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     this.scene.add(this.drive.carrier);
     this.follow.distance = kind.distance;
     this.follow.pitch = 0.2;
-    this.sound.startEngine(v.kind === 'hatch' ? 'car' : v.kind);
+    this.sound.startEngine(engineOf(v.kind));
     this.ui.setRide('riding', kind.name);
   }
 
   private getOff() {
     const player = this.player!;
+    const d = this.drive!;
     const root = player.character.root;
-    let x: number;
-    let z: number;
-    let heading: number;
-    if (this.drive) {
-      const d = this.drive;
-      const out = d.leave();
-      [x, z, heading] = [out.x, out.z, d.pose.heading];
-      this.scene.remove(d.carrier);
-      this.drive = null;
-      this.sound.stopEngine();
-    } else {
-      const bike = this.bike!;
-      this.riding = false;
-      bike.setRider(null);
-      bike.headless = false;
-      heading = bike.heading;
-      // Step off to the left, as one does.
-      x = bike.position.x + Math.cos(heading) * 0.75;
-      z = bike.position.z - Math.sin(heading) * 0.75;
-    }
+    const { x, z } = d.leave();
+    const { heading } = d.pose;
+    this.scene.remove(d.carrier);
+    this.drive = null;
+    this.sound.stopEngine();
     this.scene.add(root);
     player.teleport(x, z, heading);
     this.follow.distance = Math.min(this.follow.distance, 5.6);
@@ -823,13 +788,12 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   }
 
   private toggleView() {
-    if (!this.riding && !this.drive) return;
+    if (!this.drive) return;
     this.firstPerson = !this.firstPerson;
-    if (this.riding) this.bike!.headless = this.firstPerson;
     this.look.yaw = this.look.pitch = 0;
     if (!this.firstPerson) {
-      this.follow.yaw = (this.drive ? this.drive.pose.heading : this.bike!.heading) + Math.PI;
-      this.follow.target.copy(this.focus).add(new THREE.Vector3(0, this.drive?.h.height ?? 1.25, 0));
+      this.follow.yaw = this.drive.pose.heading + Math.PI;
+      this.follow.target.copy(this.focus).add(new THREE.Vector3(0, this.drive.h.height, 0));
       this.follow.snap();
     }
   }
@@ -857,13 +821,13 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     if (hits.length) {
       const npc = hits[0].object.userData.npc as Npc;
       if (npc.position.distanceTo(this.focus) < MEET_RADIUS) this.meet(npc);
-      else if (!this.riding && !this.drive) {
+      else if (!this.drive) {
         this.pendingMeet = npc;
         this.player.setWalkTarget(npc.position);
       }
       return;
     }
-    if (this.riding || this.drive) return;
+    if (this.drive) return;
     const ground = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), ground)) {
       this.pendingMeet = null;
@@ -881,7 +845,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
       this.met.has(p.id),
       () => {
         npc.character.wave();
-        if (!this.riding && !this.drive) this.player?.character.wave();
+        if (!this.drive) this.player?.character.wave();
         this.met.add(p.id);
         localStorage.setItem(MET_KEY, JSON.stringify([...this.met]));
         npc.setMet(true);
@@ -903,7 +867,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   private async goTo(person: Person) {
     const npc = this.npcs.find((n) => n.person.id === person.id);
     if (!npc || !this.player) return;
-    if (this.riding || this.drive) this.getOff();
+    if (this.drive) this.getOff();
     if (npc.position.distanceTo(this.player.position) > 200 && !(await this.arrive(npc.position.x, npc.position.z, 0, person.spot.place))) return;
     // Stand where there is room for both people and a camera over the shoulder that sees both faces.
     const n = npc.position;
@@ -935,7 +899,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
       const p = this.traffic!.place(v);
       return Math.hypot(p.x - from.x, p.z - from.z);
     };
-    const v = this.traffic!.vehicles.filter((o) => o.kind !== 'bus' && o.d >= 0).reduce((a, b) => (gap(b) < gap(a) ? b : a));
+    const v = this.traffic!.vehicles.filter((o) => o.kind !== 'bus' && !o.own && o.d >= 0).reduce((a, b) => (gap(b) < gap(a) ? b : a));
     v.v = 0;
     const p = this.traffic!.place(v);
     const off = this.traffic!.halfWidth(v) + 0.6;
@@ -946,7 +910,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   /** Read-only state for automated checks. */
   snapshot() {
     const p = this.player ? this.focus : this.spawn;
-    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', riding: this.riding, driving: this.drive?.vehicle.kind ?? null, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? (this.riding ? this.bike : this.player))?.speed ?? 0, lean: this.bike?.lean ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
   }
 
   private metCount() {

@@ -63,7 +63,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Shipping a Tamil keyboard for the web this month.', emoji: '⌨️' },
     archetype: 'developer',
     look: { model: 'm-tee', top: '#1F7F78' },
-    spot: { at: [13.03505, 80.27035], place: 'North Mada Street' },
+    spot: { at: [12.8300, 80.2190], place: 'SIPCOT, Siruseri' },
     sample: true,
   },
   {
@@ -104,7 +104,7 @@ export const PEOPLE: Person[] = [
     links: { linkedin: '#', portfolio: '#' },
     archetype: 'researcher',
     look: { model: 'w-tee', top: '#23406E' },
-    spot: { at: [13.03335, 80.27845], place: 'San Thome Basilica' },
+    spot: { at: [13.0222, 80.1762], place: 'DLF Cybercity, Porur' },
     sample: true,
   },
   {
@@ -118,7 +118,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Bring me your broken radio. I will bring the soldering iron.', emoji: '🔧' },
     archetype: 'maker',
     look: { model: 'm-casual', skin: SKIN[1] },
-    spot: { at: [13.0822, 80.27565], place: 'Chennai Central' },
+    spot: { at: [12.9092, 80.2235], place: 'ELCOT, Sholinganallur' },
     sample: true,
   },
   {
@@ -170,7 +170,7 @@ export const PEOPLE: Person[] = [
     links: { linkedin: '#' },
     archetype: 'developer',
     look: { model: 'm-office', skin: SKIN[2] },
-    spot: { at: [13.01745, 80.2407], place: 'Anna Centenary Library' },
+    spot: { at: [12.9893, 80.2512], place: 'TIDEL Park' },
     sample: true,
   },
   {
@@ -197,9 +197,8 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#', x: '#' },
     archetype: 'developer',
     look: { model: 'm-casual', skin: SKIN[4] },
-    spot: { at: [13.0003, 80.2721], place: 'Elliot’s Beach' },
+    spot: { at: [12.8290, 80.0508], place: 'Zoho and Estancia, Kattankulathur' },
     sample: true,
   },
 ];
 
-export const PLAYER_LOOK: HumanLook = { model: 'm-tee', top: '#D9781E' };

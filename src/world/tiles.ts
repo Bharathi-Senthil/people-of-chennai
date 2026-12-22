@@ -119,7 +119,7 @@ export class City {
       const mesh = new THREE.Mesh(geo, this.materials[m.key]);
       mesh.name = m.key;
       mesh.receiveShadow = true;
-      mesh.castShadow = m.key === 'facade' || m.key === 'glass' || m.key === 'roof' || (m.key === 'flat' && ground) || (!ground && (m.key === 'flat' || m.key === 'smooth' || m.key === 'rail'));
+      mesh.castShadow = m.key === 'facade' || m.key === 'glass' || m.key === 'roof' || (m.key === 'flat' && ground) || (!ground && (m.key === 'flat' || m.key === 'smooth' || m.key === 'rail' || m.key === 'concrete' || m.key === 'metal'));
       mesh.matrixAutoUpdate = false;
       g.add(mesh);
     }

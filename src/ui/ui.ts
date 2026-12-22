@@ -1,4 +1,5 @@
 import { distance } from './map';
+import type { Outfit } from '../data/outfits';
 import type { Person } from '../data/people';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -154,21 +155,49 @@ export class UI {
     $('#view').addEventListener('click', fn);
   }
 
+  /** The style picker: a row of looks. `onOpen` lets the camera come round to the front. */
+  outfits(list: Outfit[], current: string, onPick: (o: Outfit) => void, onOpen: (open: boolean) => void) {
+    const panel = $('#style');
+    const row = $('ul', panel);
+    const mark = (id: string) => row.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
+    row.append(...list.map((o) => {
+      const li = document.createElement('li');
+      const b = Object.assign(document.createElement('button'), { type: 'button' });
+      b.dataset.id = o.id;
+      const dot = document.createElement('i');
+      dot.style.background = `linear-gradient(135deg, ${o.swatch[0]} 0 55%, ${o.swatch[1]} 55%)`;
+      b.append(dot, Object.assign(document.createElement('span'), { textContent: o.name }));
+      b.addEventListener('click', () => {
+        mark(o.id);
+        onPick(o);
+      });
+      li.append(b);
+      return li;
+    }));
+    mark(current);
+    const show = (open: boolean) => {
+      panel.hidden = !open;
+      onOpen(open);
+    };
+    $('#style-btn').addEventListener('click', () => show(panel.hidden === true));
+    $('.close', panel).addEventListener('click', () => show(false));
+  }
+
   onHorn(fn: () => void) {
     $('#horn').addEventListener('click', fn);
   }
 
   private ride = '';
   /** What the main button does: get on or into `name`, get off, or nothing. */
-  setRide(state: 'away' | 'near' | 'riding', name = 'cycle') {
+  setRide(state: 'away' | 'near' | 'riding', name = '') {
     const key = `${state}:${name}`;
     if (this.ride === key) return;
     this.ride = key;
     document.body.dataset.ride = state;
     const b = $('#ride');
     b.hidden = state === 'away';
-    const twoWheels = name === 'cycle' || name === 'scooter';
-    $('span', b).textContent = state === 'riding' ? (twoWheels ? 'Get off' : 'Get out') : name === 'cycle' ? 'Ride the cycle' : `Take the ${name}`;
+    const twoWheels = name === 'scooty' || name === 'scooter';
+    $('span', b).textContent = state === 'riding' ? (twoWheels ? 'Get off' : 'Get out') : name === 'scooty' ? 'Ride your scooty' : `Take the ${name}`;
     $('#view').hidden = $('#horn').hidden = $('#speed').hidden = state !== 'riding';
   }
 

@@ -4,7 +4,8 @@ import { terrain } from '../world/terrain';
 import type { Human } from './humans';
 import { sit } from './seat';
 import type { Pose, Traffic, Vehicle } from './traffic';
-import type { Kind } from './vehicles';
+import { MeshBuilder } from '../world/builder';
+import { helmet, type Kind } from './vehicles';
 
 interface Handling {
   name: string;
@@ -35,6 +36,7 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 export const HANDLING: Record<Kind, Handling> = {
   auto: { name: 'auto', top: 15, reverse: 3, pull: 3.4, brake: 8, wheelbase: 1.88, lock: 0.62, grip: 6.2, roll: 0.012, squat: 0.008, distance: 6.2, height: 1.5, eye: V(0, 1.47, 0.15), out: -1.15 },
   scooter: { name: 'scooter', top: 19, reverse: 1.5, pull: 4.6, brake: 9, wheelbase: 1.26, lock: 0.55, grip: 7.6, roll: -0.085, squat: 0.006, distance: 4.8, height: 1.35, eye: V(0, 1.5, -0.06), out: 0.85 },
+  scooty: { name: 'scooty', top: 23, reverse: 1.5, pull: 5.4, brake: 10, wheelbase: 1.26, lock: 0.55, grip: 8, roll: -0.085, squat: 0.006, distance: 4.6, height: 1.35, eye: V(0, 1.5, -0.06), out: 0.85 },
   car: { name: 'car', top: 27, reverse: 6, pull: 5.2, brake: 11, wheelbase: 2.58, lock: 0.56, grip: 8.6, roll: 0.0065, squat: 0.0055, distance: 6.6, height: 1.35, eye: V(-0.36, 1.29, -0.08), out: -1.4 },
   hatch: { name: 'hatchback', top: 24, reverse: 6, pull: 4.7, brake: 10, wheelbase: 2.34, lock: 0.58, grip: 8.2, roll: 0.0075, squat: 0.006, distance: 6.3, height: 1.4, eye: V(-0.36, 1.33, -0.08), out: -1.4 },
   bus: { name: 'bus', top: 17, reverse: 3, pull: 2.1, brake: 6.5, wheelbase: 5.8, lock: 0.6, grip: 5, roll: 0.012, squat: 0.004, distance: 14, height: 2.4, eye: V(-0.7, 2.15, 5.35), out: 1.9 },
@@ -78,14 +80,25 @@ export class Drive {
     const mid = rest[0].clone().add(rest[1]).multiplyScalar(0.5);
     driver.pose = () => {
       // Hands turn with the bars or the wheel.
-      const bars = vehicle.kind === 'auto' || vehicle.kind === 'scooter';
+      const bars = vehicle.kind === 'auto' || this.twoWheels;
       hands.forEach((p, i) => p.copy(rest[i]).sub(mid).applyAxisAngle(bars ? UP : WHEEL, bars ? this.pose.steer * 0.9 : -this.pose.steer * 1.6).add(mid));
       seat.look = this.pose.steer * 0.7;
       sit(driver, this.carrier, seat);
       driver.bone('head').scale.setScalar(this.headless ? 0.001 : 1);
       driver.bone('neck_01').scale.setScalar(this.headless ? 0.35 : 1);
     };
+    if (this.twoWheels) {
+      driver.wear('helmet', (head) => {
+        const b = new MeshBuilder();
+        helmet(b, head, '#f3ead8');
+        return b.build(traffic.materials);
+      });
+    }
     this.sync();
+  }
+
+  get twoWheels() {
+    return this.vehicle.kind === 'scooter' || this.vehicle.kind === 'scooty';
   }
 
   get speed() {
@@ -189,7 +202,7 @@ export class Drive {
     this.accel = THREE.MathUtils.damp(this.accel, (this.speed - before) / dt, 7, dt);
     this.sideways = THREE.MathUtils.damp(this.sideways, yaw * along, 6, dt);
     p.pitch = THREE.MathUtils.damp(p.pitch, Math.atan((b - f) / h.wheelbase) - THREE.MathUtils.clamp(this.accel, -11, 6) * h.squat, 10, dt);
-    p.roll = v.kind === 'scooter' ? -Math.atan(this.sideways / 9.81) : this.sideways * h.roll;
+    p.roll = this.twoWheels ? -Math.atan(this.sideways / 9.81) : this.sideways * h.roll;
     v.spin += this.speed * dt;
     v.v = Math.abs(this.speed);
     this.sync();
@@ -199,11 +212,12 @@ export class Drive {
   leave() {
     const p = this.pose;
     this.driver.pose = undefined;
+    this.driver.wear('helmet', null);
     this.driver.bone('head').scale.setScalar(1);
     this.driver.bone('neck_01').scale.setScalar(1);
     this.vehicle.v = 0;
     p.steer *= 0.4;
-    p.roll = this.vehicle.kind === 'scooter' ? 0.1 : 0;
+    p.roll = this.twoWheels ? 0.1 : 0;
     p.pitch = 0;
     const out = { x: p.x + Math.cos(p.heading) * this.h.out, z: p.z - Math.sin(p.heading) * this.h.out };
     this.colliders.resolve(out, 0.4);

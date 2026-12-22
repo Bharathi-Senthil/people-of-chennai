@@ -5,14 +5,14 @@ import { terrain } from '../world/terrain';
 import { RUN_AT } from '../ui/joystick';
 import type { Human } from './humans';
 
-/** m/s. `Human` steps in time with the ground covered. The bicycle is for going fast. */
+/** m/s. `Human` steps in time with the ground covered. The scooty is for going fast. */
 const STROLL = 0.75;
 const WALK = 1.55;
 const RUN = 3.9;
 const RADIUS = 0.35;
 
 export class Player {
-  readonly position: THREE.Vector3;
+  position: THREE.Vector3;
   private heading = Math.PI / 2;
   private walkTo: THREE.Vector3 | null = null;
   speed = 0;
@@ -20,12 +20,20 @@ export class Player {
   private lean = 0;
 
   constructor(
-    readonly character: Human,
+    public character: Human,
     spawn: THREE.Vector3,
     private colliders: Colliders,
   ) {
     this.position = this.character.root.position.copy(spawn);
     this.character.root.rotation.y = this.heading;
+  }
+
+  /** Changes into another body on the spot. */
+  become(h: Human) {
+    h.root.position.copy(this.position);
+    h.root.rotation.set(0, this.heading, 0, 'YXZ');
+    this.character = h;
+    this.position = h.root.position;
   }
 
   get object() {

@@ -596,11 +596,84 @@ body[data-state='play'] .play-only {
   display: grid;
   gap: 10px;
 }
+#map-tabs {
+  position: absolute;
+  left: max(24px, env(safe-area-inset-left));
+  top: 100px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass);
+}
+#map-tabs button {
+  min-height: 34px;
+  padding: 0 1.1em;
+  border-radius: 999px;
+  background: none;
+  font-weight: 700;
+  font-size: 0.88rem;
+}
+#map-tabs button[aria-pressed='true'] {
+  background: var(--marigold);
+  color: #2a1600;
+}
+#style {
+  position: fixed;
+  z-index: 6;
+  right: clamp(12px, 3vw, 40px);
+  top: 50%;
+  translate: 0 -50%;
+  width: min(330px, 94vw);
+  padding: 1.4rem 1.4rem 1.5rem;
+}
+#style h2 {
+  margin: 0 0 0.9rem;
+  font-size: 1.4rem;
+}
+#style ul {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#style ul button {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+#style ul i {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.18);
+  background-origin: border-box !important;
+  transition: transform 0.15s ease;
+}
+#style ul button[aria-pressed='true'] i {
+  border-color: var(--marigold);
+  transform: scale(1.08);
+}
+#map-places button[style]::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 0.5em;
+  border-radius: 50%;
+  background: var(--dot);
+}
 #map-places {
   position: absolute;
   left: max(24px, env(safe-area-inset-left));
   right: 80px;
-  top: 106px;
+  top: 150px;
   display: flex;
   gap: 8px;
   overflow-x: auto;
@@ -1051,6 +1124,15 @@ body.touch #prompt {
 }
 
 @media (max-width: 640px) {
+  #style {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    right: 3vw;
+    translate: 0 0;
+  }
+  #style ul {
+    grid-template-columns: repeat(4, 1fr);
+  }
   #where {
     top: calc(max(18px, env(safe-area-inset-top)) + 56px);
     left: auto;

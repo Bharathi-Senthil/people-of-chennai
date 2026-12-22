@@ -317,47 +317,46 @@ function facadeAtlas() {
 /** Curtain-wall bays for the OMR towers: spandrel panel, mullions, glass with varying reflections and blinds. */
 function glassAtlas() {
   const r = prng(21);
+  // Four bays of curtain wall: tall panes reflecting a clean gradient of sky, thin mullions, a slim spandrel.
   return canvasTexture(1024, (c) => {
     for (let v = 0; v < 4; v++) {
       const ox = v * 256;
-      // Spandrel (opaque band hiding the floor slab).
-      c.fillStyle = '#d5d9dc';
+      c.fillStyle = '#3d5568';
       c.fillRect(ox, 0, 256, 256);
-      const top = 8;
-      const bottom = 186;
       for (let p = 0; p < 2; p++) {
-        const px = ox + p * 128;
-        const g = c.createLinearGradient(px, top, px + 128, bottom);
-        const light = 0.75 + r() * 0.5;
-        g.addColorStop(0, `rgb(${110 * light},${150 * light},${185 * light})`);
-        g.addColorStop(0.5, `rgb(${50 * light},${85 * light},${120 * light})`);
-        g.addColorStop(1, `rgb(${35 * light},${60 * light},${88 * light})`);
+        const x = ox + p * 128;
+        const tone = 0.86 + r() * 0.24;
+        const g = c.createLinearGradient(x, 0, x + 60, 214);
+        g.addColorStop(0, `rgb(${150 * tone},${190 * tone},${218 * tone})`);
+        g.addColorStop(0.5, `rgb(${92 * tone},${136 * tone},${170 * tone})`);
+        g.addColorStop(1, `rgb(${58 * tone},${92 * tone},${122 * tone})`);
         c.fillStyle = g;
-        c.fillRect(px + 4, top, 120, bottom - top);
-        if (r() < 0.45) {
-          // Blinds pulled partway down.
-          c.fillStyle = 'rgba(225,225,215,0.75)';
-          const bh = 20 + r() * 80;
-          c.fillRect(px + 4, top, 120, bh);
-          c.fillStyle = 'rgba(0,0,0,0.08)';
-          for (let y = top + 4; y < top + bh; y += 5) c.fillRect(px + 4, y, 120, 1);
+        c.fillRect(x + 3, 4, 122, 208);
+        // Now and then a blind half down, or lights left on.
+        const u = r();
+        if (u < 0.22) {
+          c.fillStyle = 'rgba(226,230,232,0.5)';
+          c.fillRect(x + 3, 4, 122, 40 + r() * 70);
+        } else if (u < 0.36) {
+          c.fillStyle = 'rgba(255,226,160,0.28)';
+          c.fillRect(x + 3, 150, 122, 62);
         }
-        // Reflection streak.
-        c.fillStyle = 'rgba(255,255,255,0.12)';
+        c.fillStyle = 'rgba(255,255,255,0.1)';
         c.beginPath();
-        c.moveTo(px + 4, bottom - 40);
-        c.lineTo(px + 70, top);
-        c.lineTo(px + 95, top);
-        c.lineTo(px + 4, bottom);
+        c.moveTo(x + 70, 4);
+        c.lineTo(x + 104, 4);
+        c.lineTo(x + 44, 212);
+        c.lineTo(x + 10, 212);
         c.fill();
+        c.fillStyle = 'rgba(12,20,28,0.55)';
+        c.fillRect(x, 0, 3, 256);
+        c.fillRect(x, 108, 128, 2);
       }
-      // Mullions and transoms.
-      c.fillStyle = '#9aa4ad';
-      c.fillRect(ox, 0, 4, 256);
-      c.fillRect(ox + 126, 0, 4, 256);
-      c.fillRect(ox + 252, 0, 4, 256);
-      c.fillRect(ox, bottom, 256, 4);
-      c.fillRect(ox, top - 4, 256, 4);
+      c.fillStyle = '#5d7486';
+      c.fillRect(ox, 216, 256, 36);
+      c.fillStyle = 'rgba(12,20,28,0.6)';
+      c.fillRect(ox, 212, 256, 4);
+      c.fillRect(ox, 252, 256, 4);
     }
   }, 256);
 }

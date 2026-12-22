@@ -5,7 +5,7 @@ import { MeshBuilder, boxAt, cylAt, limb, tiledBoxAt } from './builder';
 import type { Colliders } from './colliders';
 import type { Geo, Landmark } from './geo';
 import type { MatKey, Materials } from './materials';
-import { addPalm } from './nature';
+import { addPalm, addShrub } from './nature';
 
 /**
  * Chennai's landmarks, modelled by us and set on their real footprints: position, size and bearing
@@ -928,6 +928,32 @@ function beach(b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo, deep: number
   }
 }
 
+/** A granite name wall in a bed of plants, set in front of an IT campus where visitors arrive. */
+export function nameWall(b: MeshBuilder, name: string, area: string, x: number, z: number, heading: number) {
+  const m = new THREE.Matrix4().makeRotationY(heading).setPosition(x, 0, z);
+  b.add(boxAt(11, 0.45, 2.6, 0, 0, 0), '#9a9184', 'concrete', m).add(boxAt(10.4, 0.1, 2.0, 0, 0.42, 0), '#4f7d3a', 'grass', m);
+  b.add(boxAt(9.4, 2.7, 0.5, 0, 0.4, -0.2), '#2f3338', 'chrome', m).add(boxAt(9.6, 0.12, 0.62, 0, 3.1, -0.2), '#d9a93a', 'chrome', m);
+  const rng = new Rng(Math.round(Math.abs(x + z)));
+  for (let i = 0; i < 9; i++) addShrub(b, rng, new THREE.Vector3(-4.8 + i * 1.2, 0, 0.8).applyMatrix4(m).x, 0.45, new THREE.Vector3(-4.8 + i * 1.2, 0, 0.8).applyMatrix4(m).z, 0.2);
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 224;
+  const g = c.getContext('2d')!;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#f3e3bd';
+  g.font = '800 104px "Big Shoulders Display", Impact, sans-serif';
+  g.fillText(name, 512, 92, 980);
+  g.font = '600 44px "DM Sans Variable", system-ui, sans-serif';
+  g.fillText(area, 512, 178, 980);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.97), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.4, metalness: 0.4, emissive: '#f3e3bd', emissiveMap: t, emissiveIntensity: 0.25 }));
+  board.applyMatrix4(m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 2.05, 0.06)));
+  return board;
+}
+
 /** Builds landmarks as you come near them and keeps them. */
 export class Landmarks {
   readonly group = new THREE.Group();
@@ -937,6 +963,23 @@ export class Landmarks {
   constructor(private materials: Materials, private colliders: Colliders, private geo: Geo) {
     this.group.name = 'landmarks';
     this.todo = geo.meta.landmarks.filter((m) => BUILD[m.id]);
+  }
+
+  private walls = new Set<string>();
+  /** Puts up a campus's name wall `ahead` metres in front of someone standing at a point and facing `heading`. */
+  welcome(m: Landmark, x: number, z: number, heading: number, ahead = 11) {
+    if (this.walls.has(m.id)) return;
+    this.walls.add(m.id);
+    const px = x + Math.sin(heading) * ahead - Math.cos(heading) * 5.5;
+    const pz = z + Math.cos(heading) * ahead + Math.sin(heading) * 5.5;
+    if (this.colliders.blocked(px, pz, 5)) return;
+    const b = new MeshBuilder();
+    const board = nameWall(b, m.name, m.area ?? 'Chennai', px, pz, heading + Math.PI - 0.25);
+    const g = b.build(this.materials);
+    g.add(board);
+    this.group.add(g);
+    this.built.push({ m, g });
+    this.colliders.addCentered(px, pz, 6, 6, 2.6);
   }
 
   /** Builds at most `limit` landmarks within reach of a point. */

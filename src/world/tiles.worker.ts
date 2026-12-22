@@ -9,7 +9,7 @@ import { Streets, Road } from './streets';
  *   base    ground, roads and every building as painted walls and a roof: seen from far away
  *   detail  what you only see from the street: shops, balconies, sunshades, parapets, tanks, kerbs, markings
  */
-type Mat = 'facade' | 'glass' | 'flat' | 'shop' | 'signs' | 'rail' | 'smooth' | 'kerb' | 'asphalt' | 'paving' | 'ground' | 'grass' | 'sand' | 'canal' | 'court' | 'ballast' | 'metal' | 'roof';
+type Mat = 'concrete' | 'window' | 'facade' | 'glass' | 'flat' | 'shop' | 'signs' | 'rail' | 'smooth' | 'kerb' | 'asphalt' | 'paving' | 'ground' | 'grass' | 'sand' | 'canal' | 'court' | 'ballast' | 'metal' | 'roof';
 
 export interface Mesh {
   key: Mat;
@@ -272,11 +272,27 @@ function dress(out: Out, h: Building) {
     if (f.len < 0.8) continue;
     const front = i === h.front;
     if (h.kind === 3) {
-      // Fins and a crown.
+      // Offices: one of four curtain walls, over a double-height lobby and under a crown.
+      const style = Math.floor(R(40) * 4);
       const bays = Math.max(1, Math.round(f.len / 3));
-      for (let k = 1; k < bays; k++) out.box('flat', f, (k * f.len) / bays - 0.07, (k * f.len) / bays + 0.07, y + 4, h.h, 0, 0.35, '#D9DDE1');
-      out.box('flat', f, -0.2, f.len + 0.2, h.h - 0.3, h.h + 0.7, -0.3, 0.2, '#B8BEC4');
-      out.box('flat', f, -0.1, f.len + 0.1, 3.7, 4.1, 0, 0.25, '#B8BEC4');
+      const metal = ['#D9DDE1', '#B9C2C9', '#E9E4D8', '#6C757D'][style];
+      if (style === 0) for (let k = 1; k < bays; k++) out.box('flat', f, (k * f.len) / bays - 0.07, (k * f.len) / bays + 0.07, y + 4, h.h, 0, 0.35, metal);
+      if (style === 1) for (let k = 2; k <= h.floors; k++) out.box('flat', f, -0.1, f.len + 0.1, k * 3.6 - 0.55, k * 3.6 - 0.4, 0, 0.75, metal);
+      if (style === 2) for (let k = 2; k <= h.floors; k++) out.box('flat', f, -0.02, f.len + 0.02, k * 3.6 - 1.1, k * 3.6 - 0.05, 0, 0.14, metal);
+      if (style === 3) {
+        for (let k = 0; k <= bays; k += 4) out.box('flat', f, (k * f.len) / bays - 0.3, (k * f.len) / bays + 0.3, 0, h.h, 0, 0.5, metal);
+        for (let k = 3; k <= h.floors; k += 3) out.box('flat', f, 0, f.len, k * 3.6 - 0.3, k * 3.6, 0, 0.42, metal);
+      }
+      out.box('flat', f, -0.2, f.len + 0.2, h.h - 0.3, h.h + 0.9, -0.3, 0.3, metal);
+      out.box('flat', f, -0.1, f.len + 0.1, 4.0, 4.4, 0, 0.3, metal);
+      if (f.len > 9) for (let k = 0; k <= bays; k += 2) out.box('concrete', f, (k * f.len) / bays - 0.28, (k * f.len) / bays + 0.28, 0, 4.1, 0.15, 0.6, '#d9d4c8');
+      if (front && f.len > 12) {
+        // Entrance canopy and glazed doors.
+        const m = f.len / 2;
+        out.box('metal', f, m - 5, m + 5, 4.5, 4.75, 0, 4.4, '#8b929b');
+        for (const q of [-4.4, 4.4]) out.box('metal', f, m + q - 0.12, m + q + 0.12, 0, 4.5, 3.9, 4.14, '#8b929b');
+        out.box('window', f, m - 3, m + 3, 0.05, 3.7, 0.02, 0.1, '#0f1a22');
+      }
       continue;
     }
     // Plinth, floor bands, parapet with a coping.
@@ -362,6 +378,14 @@ function dress(out: Out, h: Building) {
         out.box('flat', f, s - 0.32, s + 0.16, yy + 0.07, yy + 0.49, 0.32, 0.335, '#5E6166');
       }
     }
+  }
+  if (h.kind === 3 && area > 500) {
+    // Plant on the roof: chillers in a row and a lift room.
+    const fr = wall(h, h.front < n ? h.front : 0);
+    const w = Math.sqrt(area) * 0.32;
+    const g: Frame = { ...fr, x: cx - (fr.ex * w) / 2 - fr.nx * 2.4, z: cz - (fr.ez * w) / 2 - fr.nz * 2.4, len: w };
+    out.box('flat', g, 0, w, h.h, h.h + 3.2, 0, 4.8, '#c3c8cc');
+    for (let k = 0; k < Math.min(6, w / 3); k++) out.box('metal', g, k * 3, k * 3 + 2.2, h.h, h.h + 1.7, 6.5, 8.7, '#aab1b6');
   }
   // On the roof: black water tanks on a stand, and a stair room.
   if (h.kind === 3 || h.kind === 5) return;

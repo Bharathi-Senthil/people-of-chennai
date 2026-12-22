@@ -8,7 +8,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
  * (100STYLE, CC BY 4.0), built by scripts/people/. Each GLB holds a full-detail mesh, a light
  * one for the distance, and its own clips.
  */
-export const MODELS = ['m-tee', 'm-shirt', 'm-casual', 'm-veshti', 'm-office', 'w-saree', 'w-tee', 'w-kurti', 'w-formal'] as const;
+export const MODELS = ['m-hero', 'm-tee', 'm-shirt', 'm-casual', 'm-veshti', 'm-office', 'w-saree', 'w-tee', 'w-kurti', 'w-formal'] as const;
 export type ModelId = (typeof MODELS)[number];
 
 export interface HumanLook {
@@ -133,7 +133,7 @@ export class Human {
   readonly root = new THREE.Group();
   /** Height of the model in metres. */
   readonly height: number;
-  /** Runs after the clips each frame; the bicycle uses it to pose limbs. */
+  /** Runs after the clips each frame; `Drive` uses it to pose limbs. */
   pose?: (human: Human) => void;
   gait: Gait = 'Walk';
   private mixer: THREE.AnimationMixer;
@@ -199,6 +199,26 @@ export class Human {
     this.act.Idle.time = Math.random() * this.act.Idle.getClip().duration; // nobody breathes in sync
     for (const k of ['Walk', 'Run', 'Phone', 'Pockets'] as const) this.act[k].setEffectiveTimeScale(0); // driven by distance walked
     this.update(0, 0);
+  }
+
+  private worn = new Map<string, THREE.Object3D>();
+  /** Puts something on the head (helmet, sunglasses), or takes it off with null. `make` is given the head bone's position in the person's space. */
+  wear(what: string, make: ((head: THREE.Vector3) => THREE.Object3D) | null) {
+    this.worn.get(what)?.removeFromParent();
+    this.worn.delete(what);
+    if (make) {
+      const head = this.bone('head');
+      this.root.updateWorldMatrix(true, true);
+      const inv = head.matrixWorld.clone().invert().multiply(this.root.matrixWorld);
+      const at = this.root.worldToLocal(head.getWorldPosition(new THREE.Vector3()));
+      const o = make(at);
+      o.matrixAutoUpdate = false;
+      o.matrix.copy(inv);
+      head.add(o);
+      this.worn.set(what, o);
+    }
+    const bare = !this.worn.has('helmet');
+    for (const m of [...this.near, ...this.far]) if (((m as THREE.Mesh).material as THREE.Material).name === 'hair') m.layers.set(bare ? 0 : 31);
   }
 
   bone(name: BoneName) {

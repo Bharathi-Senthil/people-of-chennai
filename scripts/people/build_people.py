@@ -31,6 +31,7 @@ from bl_ext.user_default.mpfb.services.targetservice import TargetService  # noq
 
 # name: body macros, skin blend (0 light .. 1 dark), hair, outfit, shoes, extra garment
 CAST = {
+    'm-hero': dict(g=1, age=.44, weight=.42, muscle=.62, height=.6, skin=.44, hair='short01', outfit='male_casualsuit05', shoes='shoes05', brow='eyebrow001'),
     'm-tee': dict(g=1, age=.42, weight=.45, muscle=.55, height=.55, skin=.5, hair='short02', outfit='male_casualsuit04', shoes='shoes05', brow='eyebrow001'),
     'm-shirt': dict(moustache=True, g=1, age=.52, weight=.55, muscle=.5, height=.5, skin=.42, hair='short04', outfit='male_casualsuit03', shoes='shoes01', brow='eyebrow008'),
     'm-casual': dict(moustache=True, g=1, age=.6, weight=.72, muscle=.45, height=.45, skin=.62, hair='short01', outfit='male_casualsuit01', shoes='shoes04', brow='eyebrow002'),
@@ -101,6 +102,16 @@ def outfit_map(name, plain=False):
     if plain:  # wash the colour out so the app can dye it
         l = im.mean(-1, keepdims=True)
         im = np.repeat(np.clip(l / np.percentile(l, 60) * .74, 0, .95), 3, 2)
+    if name == 'male_casualsuit05':  # dyeable jacket over a plain white tee, dark indigo jeans
+        r, g, b = im[..., 0], im[..., 1], im[..., 2]
+        smooth = lambda m, a, z: np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(a)).filter(ImageFilter.MinFilter(z))) > 0
+        jeans = smooth(b > r * 1.25, 9, 5)
+        jeans[570:, :610] = True  # that corner of the sheet is all trousers, washed-out knees included
+        shirt = smooth((r > g * 1.22) & ~jeans, 13, 9)
+        l = im.mean(-1, keepdims=True)
+        cloth = ~jeans & ~shirt & (l[..., 0] > .02)
+        jacket = np.clip(l / max(.05, np.percentile(l[cloth], 70)) * .74, .05, .95)
+        im = np.where(jeans[..., None], im ** 1.35 * np.array([.50, .55, .68]) * 1.05, np.where(shirt[..., None], np.array([.93, .925, .91]) * (.9 + .1 * np.clip(l * 3, 0, 1)), np.repeat(jacket, 3, 2)))
     if name == 'male_casualsuit03':  # a light formal shirt with a fine stripe, dyeable
         r, g, b = im[..., 0], im[..., 1], im[..., 2]
         jeans = np.asarray(Image.fromarray(((b > r * 1.25) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(5))) > 0
@@ -881,12 +892,12 @@ def load_clips():
     for name, (file, cut, sec, moving, fast) in spec.items():
         print(name)
         b = mocap.Bvh(os.path.join(f, file + '.bvh'))
-        g, root, speed = mocap.loop(b, *cut, sec, moving, min_speed=fast)
+        g, root, speed = mocap.loop(b, *cut, sec, moving, min_speed=fast, balanced=name in ('Walk', 'Run'))
         # Bring the actor's stoop to an everyday posture: ease the trunk, then level the gaze.
         pitch = lambda j: np.degrees(np.arctan2(g[:, j, 2, 1], g[:, j, 1, 1])).mean()  # 0 = upright, + = leaning forward
         trunk, neck = b.index('Chest'), b.index('Neck')
         upper = [j for j in range(len(b.names)) if j == trunk or any(k in b.names[j] for k in ('Chest', 'Neck', 'Head', 'Collar', 'Shoulder', 'Elbow', 'Wrist'))]
-        want = {'Run': 14}.get(name, 3)
+        want = {'Run': 9}.get(name, 3)
         lean = pitch(b.index('Chest4'))
         up = mocap._axis('X', np.array([want - lean]))[0]
         g[:, upper] = up @ g[:, upper]
@@ -943,7 +954,7 @@ def animate(rig):
                     side = b[-1]
                     axis = np.array(bones['hand_' + side].matrix_local.to_3x3())
                     fwd = Vector((0, -1, 0))
-                    amt = np.radians({'1': 14, '2': 22, '3': 16}[b.split('_')[1][-1]])
+                    amt = np.radians({'1': 14, '2': 22, '3': 16}[b.split('_')[1][-1]] * (2.9 if clip == 'Run' else 1))  # loose fists for running
                     bend = np.array(Matrix.Rotation(amt * (-1 if side == 'l' else 1), 3, fwd))
                     world[b] = pw @ np.linalg.inv(pr) @ bend @ rest[b]
                 else:

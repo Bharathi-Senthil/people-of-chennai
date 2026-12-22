@@ -1,5 +1,8 @@
-/** All sound is synthesised here: engines, horns, the bicycle bell and a bed of sea and city. */
+/** All sound is synthesised here: engines, horns and a bed of sea and city. */
 export type EngineKind = 'auto' | 'bus' | 'car' | 'scooter';
+
+/** The engine note that suits a kind of vehicle. */
+export const engineOf = (kind: string): EngineKind => (kind === 'hatch' ? 'car' : kind === 'scooty' ? 'scooter' : (kind as EngineKind));
 
 const VOICE: Record<EngineKind, { idle: number; top: number; type: OscillatorType; cut: number; gain: number; thump: number }> = {
   auto: { idle: 26, top: 92, type: 'sawtooth', cut: 620, gain: 0.16, thump: 0.75 },
@@ -166,10 +169,9 @@ export class Sound {
     }
   }
 
-  horn(kind: EngineKind | 'bicycle') {
+  horn(kind: EngineKind) {
     if (!this.ctx) return;
-    if (kind === 'bicycle') for (const at of [0, 0.13]) this.tone([2093, 5290, 6720], at, 0.9, 'sine', 0.09, true);
-    else if (kind === 'auto') for (const at of [0, 0.2]) this.tone([392, 396, 784], at, 0.14, 'square', 0.09);
+    if (kind === 'auto') for (const at of [0, 0.2]) this.tone([392, 396, 784], at, 0.14, 'square', 0.09);
     else if (kind === 'bus') this.tone([233, 277, 311], 0, 0.7, 'sawtooth', 0.11);
     else this.tone(kind === 'car' ? [415, 523] : [494, 622], 0, 0.32, 'square', 0.07);
   }

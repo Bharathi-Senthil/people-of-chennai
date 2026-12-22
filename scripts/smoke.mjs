@@ -66,24 +66,31 @@ try {
   const district = await page.locator('#district').textContent();
   check(district === 'Mylapore', `spawned in Mylapore (got "${district}")`);
 
-  // Ride the bicycle that waits next to you: pedal, steer, look over the handlebars, get off.
+  // Change clothes and back again.
+  await page.locator('#style-btn').click();
+  await page.locator('#style button[data-id=sunset]').click();
+  await page.waitForFunction(() => window.__poc().outfit === 'sunset', null, { timeout: 30_000 });
+  check(true, 'the style panel changes the outfit');
+  await page.locator('#style .close').click();
+
+  // Ride the scooty that waits next to you: go, lean into a turn, look over the bars, get off.
   const poc = () => page.evaluate(() => window.__poc());
   await page.keyboard.press('KeyF');
-  check((await poc()).riding, 'F gets on the bicycle');
+  check((await poc()).driving === 'scooty', `F gets on the scooty (${(await poc()).driving})`);
   await page.keyboard.down('KeyW');
   await page.waitForFunction(() => window.__poc().speed > 2.5, null, { timeout: 60_000 });
   await page.keyboard.down('KeyD');
-  await page.waitForFunction(() => Math.abs(window.__poc().lean) > 0.05, null, { timeout: 30_000 });
+  await page.waitForFunction(() => Math.abs(window.__poc().lean) > 0.03, null, { timeout: 30_000 });
   await page.keyboard.up('KeyD');
   await page.keyboard.up('KeyW');
-  check(true, 'bicycle picks up speed and leans into a turn');
+  check(true, 'scooty picks up speed and leans into a turn');
   await page.screenshot({ path: join(out, '03-ride.png') });
   await page.keyboard.press('KeyV');
-  check((await poc()).firstPerson, 'V switches to the handlebar view');
+  check((await poc()).firstPerson, 'V switches to the view over the bars');
   await sleep(600);
-  await page.screenshot({ path: join(out, '03-ride-handlebars.png') });
+  await page.screenshot({ path: join(out, '03-ride-bars.png') });
   await page.keyboard.press('KeyF');
-  check(!(await poc()).riding, 'F gets off again');
+  check(!(await poc()).driving, 'F gets off again');
 
   // Stand beside whatever is nearest on the road, take it, drive it, and get out.
   await page.evaluate(() => window.__poc('beside'));
@@ -116,6 +123,16 @@ try {
   check((await poc()).area === 'Marina Beach', `fast travel reaches Marina Beach (${(await poc()).area})`);
   await sleep(500);
   await page.screenshot({ path: join(out, '03-marina.png') });
+
+  // And to the IT corridor, 15 km down the road.
+  await page.keyboard.press('KeyM');
+  await page.locator('#map-tabs [data-tab=it]').click();
+  await page.locator('#map-places button', { hasText: 'Sholinganallur' }).click();
+  await page.locator('#map-pop [data-do=go]').click();
+  await page.waitForFunction(() => !window.__poc().travelling && window.__poc().area === 'Sholinganallur', null, { timeout: 60_000 }).catch(() => {});
+  check((await poc()).area === 'Sholinganallur', `fast travel reaches Sholinganallur (${(await poc()).area})`);
+  await sleep(500);
+  await page.screenshot({ path: join(out, '03-sholinganallur.png') });
 
   const w0 = await poc();
   await page.keyboard.down('KeyW');
@@ -202,6 +219,12 @@ try {
   await sleep(200);
   s2 = await state();
   check(s2.distance < s1.distance * 0.8, `phone: pinch zooms (${s1.distance.toFixed(1)} → ${s2.distance.toFixed(1)} m)`);
+
+  await mob.locator('#style-btn').tap();
+  check(await mob.locator('#style').isVisible(), 'phone: style panel opens');
+  await sleep(1500);
+  await mob.screenshot({ path: join(out, '05-phone-style.png') });
+  await mob.locator('#style .close').tap();
 
   // Walk up to someone via the directory, close the card, then tap the prompt to meet again.
   await mob.locator('#met').tap();

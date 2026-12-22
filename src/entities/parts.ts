@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { limb, type MeshBuilder } from '../world/builder';
 import { DECALS, type DecalName, type MatKey } from '../world/materials';
 
-/** Close-up parts shared by the bicycle and everything with an engine. */
+/** Close-up parts shared by the vehicles. */
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 

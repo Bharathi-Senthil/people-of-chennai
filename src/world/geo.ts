@@ -2,6 +2,8 @@
  * The real city. Coordinates are metres from the Kapaleeshwarar temple in Mylapore, +x east, +z south,
  * true to scale. Data: © OpenStreetMap contributors and Overture Maps Foundation (ODbL); see scripts/map/.
  */
+import type { MetroMap } from './metro';
+
 export interface Landmark {
   id: string;
   name: string;
@@ -15,6 +17,12 @@ export interface Landmark {
   /** Real outline relative to x, z. */
   shape?: Array<[number, number]>;
   size?: number;
+  /** 'it' for IT parks and junctions, 'metro' for stations; landmarks have none. */
+  kind?: 'it' | 'metro';
+  /** Part of town, for IT parks. */
+  area?: string;
+  /** Height of a campus's blocks; junctions have none. */
+  floors?: number;
 }
 
 export interface MapMeta {
@@ -27,6 +35,10 @@ export interface MapMeta {
   packs: string[];
   names: string[];
   landmarks: Landmark[];
+  campuses: Landmark[];
+  metro: MetroMap;
+  /** Outline of the part of the city that is built. */
+  cover: number[][];
   coast: { z0: number; step: number; x: number[] };
   water: number[][];
   park: number[][];
@@ -74,10 +86,21 @@ export class Geo {
   }
 
   landmark(id: string) {
-    const m = this.meta.landmarks.find((l) => l.id === id);
+    const m = this.places.find((l) => l.id === id);
     if (!m) throw new Error(`No landmark ${id}`);
     return m;
   }
+
+  /** Everywhere one can jump to: landmarks, IT parks, metro stations. */
+  get places(): Landmark[] {
+    return (this.all ??= [
+      ...this.meta.landmarks,
+      ...this.meta.campuses,
+      ...this.meta.metro.stations.map((s) => ({ id: `metro-${s.line}-${s.name}`, name: s.name, icon: '🚇', kind: 'metro' as const, x: s.x, z: s.z, size: 14, area: s.open ? undefined : 'opening soon' })),
+    ]);
+  }
+
+  private all?: Landmark[];
 
   /** Neighbourhood at a point. */
   area(x: number, z: number, onSand = false) {
@@ -115,4 +138,11 @@ const AREAS: Array<[string, number, number]> = [
   ['Pudupet', 13.069, 80.265], ['Chetpet', 13.0715, 80.243], ['Kilpauk', 13.083, 80.24], ['Purasawalkam', 13.087, 80.2555], ['Vepery', 13.0835, 80.264],
   ['Park Town', 13.082, 80.275], ['George Town', 13.0905, 80.2845], ['Fort St. George', 13.0795, 80.287], ['Island Grounds', 13.073, 80.2795], ['Chintadripet', 13.0735, 80.27],
   ['Aminjikarai', 13.072, 80.223],
+  ['Taramani', 12.986, 80.243], ['Perungudi', 12.966, 80.244], ['Thoraipakkam', 12.942, 80.234], ['Karapakkam', 12.916, 80.229], ['Sholinganallur', 12.9, 80.2275], ['Semmancheri', 12.873, 80.2255],
+  ['Navalur', 12.847, 80.226], ['Siruseri', 12.828, 80.218], ['Velachery', 12.98, 80.219], ['Ekkattuthangal', 13.018, 80.206], ['Guindy Estate', 13.013, 80.209], ['Nandambakkam', 13.016, 80.19],
+  ['Manapakkam', 13.021, 80.177], ['Porur', 13.0355, 80.158], ['Ramapuram', 13.03, 80.18], ['Valasaravakkam', 13.042, 80.178], ['Iyyappanthangal', 13.038, 80.137], ['Kattupakkam', 13.042, 80.126],
+  ['Vadapalani', 13.05, 80.212], ['Virugambakkam', 13.049, 80.195], ['Ashok Nagar', 13.036, 80.211], ['Koyambedu', 13.071, 80.197], ['Arumbakkam', 13.067, 80.21], ['Anna Nagar', 13.085, 80.21],
+  ['Mogappair', 13.083, 80.178], ['Ambattur Estate', 13.096, 80.165], ['St. Thomas Mount', 13.0, 80.197], ['Meenambakkam', 12.985, 80.172], ['Pallavaram', 12.968, 80.151], ['Chromepet', 12.951, 80.14],
+  ['Tambaram', 12.925, 80.119], ['MEPZ', 12.943, 80.123], ['Perungalathur', 12.905, 80.095], ['Vandalur', 12.89, 80.081], ['Urapakkam', 12.867, 80.069], ['Guduvanchery', 12.845, 80.06],
+  ['Kattankulathur', 12.825, 80.046], ['Pallikaranai', 12.948, 80.208], ['Thirumudivakkam Road', 12.955, 80.175],
 ];

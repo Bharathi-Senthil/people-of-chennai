@@ -19,4 +19,4 @@ About box; keep it there.
 the ODbL, separate from the code; the OpenStreetMap credit must stay visible on the map and in the About box.
 Most buildings have no mapped height, so we estimate it from their size and street.
 
-Everything else in the city (building facades, landmarks, trees, bicycle, vehicles, signs, the cover picture) is made in code here.
+Everything else in the city (building facades, landmarks, trees, metro, vehicles, signs, the cover picture) is made in code here.

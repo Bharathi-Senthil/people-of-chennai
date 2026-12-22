@@ -39,15 +39,15 @@ export class Streets {
       o += n * bytes;
       return r;
     };
-    const xy = take(nn * 2, 2, (b) => new Int16Array(b));
+    const xy = take(nn * 2, 4, (b) => new Int32Array(b));
     this.signal = take(nn, 1, (b) => new Uint8Array(b));
     const ends = take(ne * 2, 4, (b) => new Uint32Array(b));
     const flags = take(ne, 1, (b) => new Uint8Array(b));
     const w = take(ne, 1, (b) => new Uint8Array(b));
     this.name = take(ne, 2, (b) => new Uint16Array(b));
     const np = take(ne, 2, (b) => new Uint16Array(b));
-    this.nodeX = Float32Array.from({ length: nn }, (_, i) => xy[i * 2] / 5);
-    this.nodeZ = Float32Array.from({ length: nn }, (_, i) => xy[i * 2 + 1] / 5);
+    this.nodeX = Float32Array.from({ length: nn }, (_, i) => xy[i * 2] / 10);
+    this.nodeZ = Float32Array.from({ length: nn }, (_, i) => xy[i * 2 + 1] / 10);
     this.from = Uint32Array.from({ length: ne }, (_, i) => ends[i * 2]);
     this.to = Uint32Array.from({ length: ne }, (_, i) => ends[i * 2 + 1]);
     this.cls = flags.map((f) => f & 15);
@@ -57,8 +57,17 @@ export class Streets {
     for (let i = 0; i < ne; i++) this.first[i + 1] = this.first[i] + np[i];
     const total = this.first[ne];
     const pts = take(total * 2, 2, (b) => new Int16Array(b));
-    this.px = Float32Array.from({ length: total }, (_, i) => pts[i * 2] / 5);
-    this.pz = Float32Array.from({ length: total }, (_, i) => pts[i * 2 + 1] / 5);
+    // Each point is a step from the one before; the first steps off from the edge's start node.
+    this.px = new Float32Array(total);
+    this.pz = new Float32Array(total);
+    for (let e = 0; e < ne; e++) {
+      let x = xy[this.from[e] * 2];
+      let z = xy[this.from[e] * 2 + 1];
+      for (let i = this.first[e]; i < this.first[e + 1]; i++) {
+        this.px[i] = (x += pts[i * 2]) / 10;
+        this.pz[i] = (z += pts[i * 2 + 1]) / 10;
+      }
+    }
     this.length = new Float32Array(ne);
     this.out = Array.from({ length: nn }, () => []);
     const C = Streets.CELL;
@@ -158,6 +167,22 @@ export class Streets {
       }
     }
     return best;
+  }
+
+  /** Is a pillar at this point (radius about a metre) out of every lane? Medians and verges are. */
+  offLane(x: number, z: number) {
+    for (const e of this.within(x - 16, z - 16, x + 16, z + 16)) {
+      const w = this.width[e];
+      const lane = this.oneway[e] ? (w < 7 ? 0 : w / 4) : Math.min(3.1, w / 4);
+      const n = this.nearest(x, z, 16, (q) => q === e);
+      if (n.edge < 0) continue;
+      // Scooters keep to the left edge, so on the right of a one-way road only the cars' lane counts.
+      const c = this.sample(e * 2, n.s, { x: 0, z: 0, dx: 0, dz: 0 });
+      const right = (x - c.x) * c.dz - (z - c.z) * c.dx < 0;
+      const outer = this.oneway[e] && right ? lane + 2.2 : w / 2 + 1.2;
+      if (n.d < outer && n.d > lane - 2.2) return false;
+    }
+    return true;
   }
 
   /** Fastest way by road between two points, as a line to draw. Empty if there is none. */

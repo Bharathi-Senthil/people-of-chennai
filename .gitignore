@@ -6,3 +6,4 @@ dist/
 # reverse-engineer skill output: study material only, never commit
 docs/reference/*/raw/
 .smoke/
+__pycache__/

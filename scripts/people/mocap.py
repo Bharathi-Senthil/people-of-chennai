@@ -80,7 +80,27 @@ def orthonormal(r):
     return u @ vt
 
 
-def loop(bvh, start, stop, seconds, moving=True, fps=30, min_speed=0.0):
+def even(bvh, local, root):
+    """Makes a gait the same on both sides: averages it with its own mirror image half a cycle later.
+
+    Nobody records perfectly evenly, and in a short loop any difference repeats as a limp.
+    local: n + 1 frames, the last equal to the first, n even.
+    """
+    n = len(local) - 1
+    k = (np.arange(n) + n // 2) % n
+    flip = np.diag([-1.0, 1.0, 1.0])
+    out = local.copy()
+    for j, name in enumerate(bvh.names):
+        twin = bvh.names.index(name.replace('Left', '#').replace('Right', 'Left').replace('#', 'Right'))
+        out[:n, j] = orthonormal((local[:n, j] + flip @ local[k, twin] @ flip) / 2)
+    out[n] = out[0]
+    r = root.copy()
+    r[:n] = (root[:n] + root[k] * [-1, 1, 1]) / 2
+    r[n] = r[0]
+    return out, r
+
+
+def loop(bvh, start, stop, seconds, moving=True, fps=30, min_speed=0.0, balanced=False):
     """Finds the best repeating stretch and closes it.
 
     seconds: (min, max) loop length. Returns (global rotations, root xyz in cm, ground speed m/s).
@@ -134,10 +154,13 @@ def loop(bvh, start, stop, seconds, moving=True, fps=30, min_speed=0.0):
         closed[:, k] = orthonormal(m) @ local[:, k]
     # Resample to fps.
     frames = max(2, round(n / bvh.fps * fps))
+    frames += frames % 2 if balanced else 0
     x = np.linspace(0, n, frames + 1)
     a = np.minimum(x.astype(int), n - 1)
     f = (x - a)[:, None]
     root = root[a] * (1 - f) + root[a + 1] * f
     local = orthonormal(closed[a] * (1 - f[..., None, None]) + closed[a + 1] * f[..., None, None])
+    if balanced:
+        local, root = even(bvh, local, root)
     print(f'  loop frames {i}-{j}: {n / bvh.fps:.2f}s, speed {speed:.2f} m/s, mismatch {cost:.1f} cm')
     return fk(bvh, local, root)[0], root, speed

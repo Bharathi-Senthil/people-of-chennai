@@ -4,10 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>People of Chennai: walk the city, meet the people building it</title>
-    <meta name="description" content="A 3D Chennai you can walk, cycle and drive through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
+    <meta name="description" content="A 3D Chennai you can walk, ride and drive through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
     <meta name="theme-color" content="#0F1E33" />
     <meta property="og:title" content="People of Chennai" />
-    <meta property="og:description" content="Walk and cycle around a 3D Chennai and meet the people building it." />
+    <meta property="og:description" content="Walk and drive around a 3D Chennai and meet the people building it." />
     <meta property="og:locale" content="en_IN" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
@@ -41,6 +41,7 @@
     <nav id="top">
       <button type="button" class="icon" id="about-btn" aria-label="About"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.6v.1" /></svg></button>
       <button type="button" class="icon" id="sound-btn" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10z" /><path class="waves" d="M15.5 9.200a4 4 0 0 1 0 5.600M18 6.800a7.4 7.4 0 0 1 0 10.4" /><path class="cross" d="M16 9.500l5 5M21 9.500l-5 5" /></svg></button>
+      <button type="button" class="icon play-only" id="style-btn" aria-label="Change your look"><svg viewBox="0 0 24 24"><path d="M8.5 4.5L3.5 7.5l2 4 2-1v9h9v-9l2 1 2-4-5-3a3.5 3.5 0 0 1-7 0z" /></svg></button>
       <button type="button" class="icon play-only" id="help-btn" aria-label="Controls"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 10.500v.1M10.5 10.500v.1M14 10.500v.1M17.5 10.500v.1M8 14h8" /></svg></button>
     </nav>
 
@@ -70,16 +71,22 @@
       </div>
     </div>
 
+    <section id="style" class="panel" hidden>
+      <button type="button" class="close" aria-label="Close">×</button>
+      <h2>Your look</h2>
+      <ul></ul>
+    </section>
+
     <section id="help" class="panel" hidden>
       <button type="button" class="close" aria-label="Close">×</button>
       <h2>Controls</h2>
       <div class="for-keys">
         <h3>On foot</h3>
         <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> run <kbd>E</kbd> talk</p>
-        <h3>Driving and cycling</h3>
-        <p><kbd>F</kbd> get in or out of any vehicle beside you</p>
+        <h3>Riding and driving</h3>
+        <p><kbd>F</kbd> your scooty, or any vehicle beside you</p>
         <p><kbd>W</kbd> go <kbd>S</kbd> brake, reverse <kbd>A</kbd><kbd>D</kbd> steer</p>
-        <p><kbd>Space</kbd> handbrake <kbd>Shift</kbd> sprint on the cycle</p>
+        <p><kbd>Space</kbd> handbrake</p>
         <p><kbd>H</kbd> horn <kbd>V</kbd> view</p>
         <h3>Anywhere</h3>
         <p><kbd>M</kbd> map · drag to look · scroll to zoom</p>
@@ -87,7 +94,7 @@
       <div class="for-touch">
         <p><b>Left thumb</b> walks; push to the rim to run. When driving: up goes, back brakes, sideways steers.</p>
         <p><b>Drag</b> to look, <b>pinch</b> to zoom, <b>tap</b> someone to meet them.</p>
-        <p>Stand beside any vehicle and tap <b>Get in</b>.</p>
+        <p>Stand beside your scooty, or any vehicle, and tap the <b>orange button</b>.</p>
         <p>Tap the <b>small map</b> for the big one, then tap a place for directions.</p>
       </div>
       <button type="button" class="btn" id="help-ok">Got it</button>
@@ -97,7 +104,8 @@
 
     <section id="map" hidden>
       <canvas></canvas>
-      <header><h2>Chennai</h2><p>Tap anywhere for directions, or pick a famous place.</p></header>
+      <header><h2>Chennai</h2><p>Tap anywhere for directions, or pick a place to go to.</p></header>
+      <div id="map-tabs"><button type="button" data-tab="famous" aria-pressed="true">Famous places</button><button type="button" data-tab="it" aria-pressed="false">IT parks</button><button type="button" data-tab="metro" aria-pressed="false">Metro</button></div>
       <div id="map-places"></div>
       <button type="button" class="close icon" aria-label="Close map">×</button>
       <div class="map-tools">
@@ -107,7 +115,7 @@
       </div>
       <div id="map-pop" hidden><b></b><span></span><div><button type="button" data-do="route">Directions</button><button type="button" data-do="go">Go now</button></div></div>
       <footer>
-        <ul><li style="--c: #ffb02e">To meet</li><li style="--c: #43d39a">Met</li><li style="--c: #7cc7ff">Your cycle</li><li style="--c: #ffd02e">Auto</li></ul>
+        <ul><li style="--c: #ffb02e">To meet</li><li style="--c: #43d39a">Met</li><li style="--c: #7cc7ff">Your scooty</li><li style="--c: #ffd02e">Auto</li></ul>
         <a id="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
         <div id="map-route" hidden><span><b>0 m</b> to go</span><button type="button" id="map-clear">Clear</button></div>
       </footer>
@@ -134,7 +142,7 @@
 
     <dialog id="about" class="panel">
       <h2>About</h2>
-      <p>People of Chennai is a small Chennai to walk, cycle and drive through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
+      <p>People of Chennai is a small Chennai to walk, ride and drive through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
       <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
       <p class="muted">Streets, buildings and coastline are the real ones: map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Overture Maps Foundation (ODbL). Heights are estimated where the map has none. Also built with: MakeHuman people, 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
       <form method="dialog"><button class="btn">Back to the city</button></form>

@@ -17,7 +17,7 @@ export interface MapState {
   /** Direction the camera looks, for the turning minimap. */
   view: number;
   vehicles: Array<Pt & { heading: number; length: number; kind: string }>;
-  bike: Pt | null;
+  scooty: Pt | null;
   people: MapPerson[];
 }
 
@@ -92,29 +92,59 @@ export class CityMap {
     sea.moveTo(20000, coast.z0 - 9000);
     sea.lineTo(coast.x[0], coast.z0 - 9000);
     coast.x.forEach((x, i) => sea.lineTo(x, coast.z0 + i * coast.step));
-    sea.lineTo(coast.x[coast.x.length - 1], coast.z0 + 20000);
-    sea.lineTo(20000, coast.z0 + 20000);
+    const end = coast.z0 + coast.x.length * coast.step + 20000;
+    sea.lineTo(coast.x[coast.x.length - 1], end);
+    sea.lineTo(20000, end);
     this.land = { water: shape(meta.water), park: shape(meta.park), sand: shape(meta.sand), sea };
     this.roads = STYLE.map(() => new Path2D());
     for (let e = 0; e < streets.count; e++) {
       const p = this.roads[streets.cls[e]];
       for (let i = streets.first[e]; i < streets.first[e + 1]; i++) if (i > streets.first[e]) p.lineTo(streets.px[i], streets.pz[i]); else p.moveTo(streets.px[i], streets.pz[i]);
     }
-    // Quick jumps to the famous places.
+    this.metro = meta.metro.lines.map((l) => {
+      const p = new Path2D();
+      for (let i = 0; i < l.pts.length; i += 3) if (i) p.lineTo(l.pts[i], l.pts[i + 1]); else p.moveTo(l.pts[i], l.pts[i + 1]);
+      return { p, color: l.color, open: l.open };
+    });
+    this.cover = shape(meta.cover);
+    // Quick jumps, a tab for each kind of place.
     const row = document.getElementById('map-places')!;
-    for (const m of meta.landmarks) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = `${m.icon} ${m.name}`;
-      b.addEventListener('click', () => {
-        this.view.x = m.x;
-        this.view.z = m.z;
-        this.view.s = Math.max(this.view.s, 1.1);
-        this.show(m, 'Famous place', () => this.onTravel?.(m));
-        this.draw();
-      });
-      row.append(b);
-    }
+    const kindOf = (m: Landmark) => m.kind ?? 'famous';
+    const fill = (tab: string) => {
+      row.replaceChildren(...geo.places.filter((m) => kindOf(m) === tab).map((m) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = `${m.icon} ${m.name}`;
+        if (m.kind === 'metro') b.style.setProperty('--dot', meta.metro.lines.find((l) => m.id.startsWith(`metro-${l.id}-`))!.color);
+        b.addEventListener('click', () => {
+          this.view.x = m.x;
+          this.view.z = m.z;
+          this.view.s = Math.max(this.view.s, 1.1);
+          this.show(m, this.note(m), () => this.onTravel?.(m));
+          this.draw();
+        });
+        return b;
+      }));
+      row.scrollLeft = 0;
+    };
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('#map-tabs button')];
+    for (const t of tabs) t.addEventListener('click', () => {
+      for (const o of tabs) o.setAttribute('aria-pressed', String(o === t));
+      this.tab = t.dataset.tab!;
+      fill(this.tab);
+      this.draw();
+    });
+    fill('famous');
+  }
+
+  private metro: Array<{ p: Path2D; color: string; open: boolean }> = [];
+  private cover?: Path2D;
+  private tab = 'famous';
+
+  private note(m: Landmark) {
+    if (m.kind === 'it') return m.area!;
+    if (m.kind === 'metro') return m.area ? `Metro station, ${m.area}` : 'Metro station';
+    return 'Famous place';
   }
 
   private outlines(id: string) {
@@ -155,7 +185,13 @@ export class CityMap {
         if (p) c.fill(p);
       }
     }
+    // Outside the part we have built, the land is darker.
     c.lineCap = c.lineJoin = 'round';
+    if (!mini) {
+      c.strokeStyle = 'rgba(255,255,255,0.14)';
+      c.lineWidth = 1.2 / s;
+      c.stroke(this.cover!);
+    }
     for (let k = STYLE.length - 1; k >= 0; k--) {
       const [color, from] = STYLE[k];
       if (s < from) continue;
@@ -164,6 +200,13 @@ export class CityMap {
       c.lineWidth = Math.max(wide, (k <= Road.Primary ? 2.2 : k <= Road.Tertiary ? 1.3 : 0.7) / s);
       c.stroke(this.roads[k]);
     }
+    for (const l of this.metro) {
+      c.strokeStyle = l.color;
+      c.lineWidth = Math.max(7, 3 / s);
+      c.setLineDash(l.open ? [] : [9 / s, 7 / s]);
+      c.stroke(l.p);
+    }
+    c.setLineDash([]);
   }
 
   toggle(show = !this.open) {
@@ -269,7 +312,7 @@ export class CityMap {
   private drawMini() {
     if (!this.land || !this.state || !this.mini.clientWidth) return;
     const { c, w, h, d } = CityMap.size(this.mini);
-    const { me, view, people, bike } = this.state;
+    const { me, view, people, scooty } = this.state;
     const k = 0.92 * d;
     c.setTransform(1, 0, 0, 1, 0, 0);
     const cy = h * 0.6;
@@ -314,6 +357,13 @@ export class CityMap {
       for (const e of byClass[q]) for (let i = st.first[e]; i < st.first[e + 1]; i++) if (i > st.first[e]) c.lineTo(st.px[i], st.pz[i]); else c.moveTo(st.px[i], st.pz[i]);
       c.stroke();
     }
+    for (const l of this.metro) {
+      c.strokeStyle = l.color;
+      c.lineWidth = 3.4;
+      c.setLineDash(l.open ? [] : [9, 7]);
+      c.stroke(l.p);
+    }
+    c.setLineDash([]);
     this.drawRoute(c, k / d);
     this.vehicles(c, k / d);
     const dot = (p: Pt, r: number, fill: string) => {
@@ -330,7 +380,7 @@ export class CityMap {
     };
     for (const m of this.geo!.meta.landmarks) if (Math.abs(m.x - me.x) < R && Math.abs(m.z - me.z) < R) dot(m, 4.4, '#f7efe0');
     for (const p of people) if (Math.abs(p.x - me.x) < R && Math.abs(p.z - me.z) < R) dot(p, 3.6, p.met ? '#43d39a' : GOLD);
-    if (bike && Math.abs(bike.x - me.x) < R) dot(bike, 3.6, '#7cc7ff');
+    if (scooty && Math.abs(scooty.x - me.x) < R) dot(scooty, 3.6, '#7cc7ff');
     if (this.target) dot(this.target, 5, '#ff5a4d');
     c.setTransform(1, 0, 0, 1, w / 2, cy);
     this.arrow(c, 9 * d, me.heading - view + Math.PI);
@@ -362,7 +412,7 @@ export class CityMap {
   private draw() {
     if (!this.land || !this.state) return;
     const { c, w, h, d } = CityMap.size(this.canvas);
-    const { me, people, bike } = this.state;
+    const { me, people, scooty } = this.state;
     const s = this.view.s;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = INK;
@@ -413,13 +463,15 @@ export class CityMap {
       c.fillStyle = INK;
       c.fillText(text, p.x, p.y + 0.5);
     };
-    for (const q of this.geo!.meta.landmarks) {
+    for (const q of this.geo!.places) {
+      // Close up everything shows; from afar only the chosen kind.
+      if ((q.kind ?? 'famous') !== this.tab && s < 0.5) continue;
       const p = this.toScreen(q);
       if (!seen(p)) continue;
       badge(p, s < 0.2 ? 10 : 14, '#f7efe0', q.icon, s < 0.2 ? 10 : 14);
       if (s > 0.42) label(q.name, p.x, p.y + 24, 11.5, '#fff', 700);
     }
-    if (bike) badge(this.toScreen(bike), 12, '#7cc7ff', '🚲', 12);
+    if (scooty) badge(this.toScreen(scooty), 12, '#7cc7ff', '🛵', 12);
     for (const q of people) {
       const p = this.toScreen(q);
       badge(p, 11, q.met ? '#43d39a' : GOLD, q.name[0], 12);
@@ -465,7 +517,7 @@ export class CityMap {
 
   private zoom(f: number, x = this.canvas.clientWidth / 2, y = this.canvas.clientHeight / 2) {
     const a = this.toWorld(x, y);
-    this.view.s = clamp(this.view.s * f, 0.045, 7);
+    this.view.s = clamp(this.view.s * f, 0.018, 7);
     const b = this.toWorld(x, y);
     this.view.x = this.bound(this.view.x + a.x - b.x, 0);
     this.view.z = this.bound(this.view.z + a.z - b.z, 1);
@@ -534,8 +586,8 @@ export class CityMap {
     const near = <T extends Pt>(list: T[], r: number) => list.map((q) => ({ q, d: Math.hypot(this.toScreen(q).x - x, this.toScreen(q).y - y) })).filter((e) => e.d < r).sort((a, b) => a.d - b.d)[0]?.q;
     const person = near(this.state!.people, 20);
     if (person) return this.show(person, person.role, () => this.onVisit?.(person.id));
-    const place = near(this.geo!.meta.landmarks, 22);
-    if (place) return this.show(place, 'Famous place', () => this.onTravel?.(place));
+    const place = near(this.geo!.places.filter((q) => (q.kind ?? 'famous') === this.tab || this.view.s >= 0.5), 22);
+    if (place) return this.show(place, this.note(place), () => this.onTravel?.(place));
     if (!this.pop.hidden) {
       this.pop.hidden = true;
       return;

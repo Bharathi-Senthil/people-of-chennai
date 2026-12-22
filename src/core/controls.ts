@@ -198,6 +198,16 @@ export class FollowCamera {
     this.yaw += Math.atan2(Math.sin(back - this.yaw), Math.cos(back - this.yaw)) * k;
   }
 
+  /** Eases to a given view, unless the viewer is turning the camera by hand. */
+  settleTo(yaw: number, pitch: number, distance: number, dt: number) {
+    this.idle += dt;
+    if (this.idle < 0.4) return;
+    const k = 1 - Math.exp(-dt * 4);
+    this.yaw += Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)) * k * (this.idle > 3 ? 1 : 0);
+    this.pitch += (pitch - this.pitch) * k;
+    this.distance += (distance - this.distance) * k;
+  }
+
   update(dt: number, stiffness = 10) {
     if (!this.initialised) this.snap();
     this.smoothTarget.lerp(this.target, 1 - Math.exp(-dt * stiffness));

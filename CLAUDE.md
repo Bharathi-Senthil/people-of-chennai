@@ -7,10 +7,14 @@
 - Verify every change with `npm run build && npm run smoke`. Smoke uses headless Chromium with SwiftShader, so the
   app shows its "graphics acceleration is off" gate and the script clicks "Enter anyway". It also drives an emulated
   Pixel 7 with CDP touch events (thumb-stick walk/run, drag, pinch, tap). Look at the screenshots in `.smoke/`.
-  It also rides the bicycle. Without a GPU the app uses a lighter setup; add `?quality=2` to see the full look.
+  It also rides the scooty. Without a GPU the app uses a lighter setup; add `?quality=2` to see the full look.
   SwiftShader runs at a few fps, so wait on state (`window.__poc()`), not on fixed sleeps.
 - In `npm run dev`, `window.__app` exposes the App for debugging (camera, player, follow rig).
-- The city is the real central Chennai at 1:1, streamed from `public/map/` (OpenStreetMap/Overture, ODbL: keep the credit
+- The player's own scooty is `Traffic.scooty` (`own`: never joins the traffic). Looks are in `src/data/outfits.ts`; `Human.wear` hangs things on the head.
+- Gaits are made left/right even in `mocap.py` (`even`), or a short loop repeats any difference as a limp.
+- `scripts/map/coverage.json` sets what is built (centre + IT corridors), `campuses.json` the IT parks. `world/metro.ts` runs trains only
+  on lines marked `open`; `build-map.py` decides that from the map, plus `YELLOW_END`. Update it as Phase 2 opens.
+- The city is the real Chennai at 1:1, streamed from `public/map/` (OpenStreetMap/Overture, ODbL: keep the credit
   visible on the map and in About). Rebuild with `scripts/map/build-map.py`; never hand-edit the files. Things that move ask
   `terrain` for height and access, `Streets` for roads, `Colliders` for walls; nothing may assume a grid of blocks.
 - World conventions: metres from the Kapaleeshwarar temple; +X east (towards the sea), +Z south; characters face +Z at rotation 0. Traffic drives on the left.

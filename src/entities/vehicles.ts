@@ -8,7 +8,7 @@ import { freeze, sit, type Seat } from './seat';
 import type { HumanLibrary, HumanLook } from './humans';
 
 /** Everything with an engine. All models face +Z, wheels on y = 0, left side is +X. */
-export type Kind = 'auto' | 'bus' | 'car' | 'hatch' | 'scooter';
+export type Kind = 'auto' | 'bus' | 'car' | 'hatch' | 'scooter' | 'scooty';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 type P2 = [number, number];
@@ -494,7 +494,8 @@ function bus(): Design {
   };
 }
 
-function scooter(): Design {
+/** `own` is the player's: two-tone with a tan seat, alloy wheels, crash guard and a phone on the bars. */
+function scooter(own = false): Design {
   const body = new MeshBuilder();
   const tint = new MeshBuilder();
   tint.add(loft([[-0.86, 0.62, 0.02, 0.02], [-0.82, 0.62, 0.1, 0.09], [-0.6, 0.6, 0.17, 0.15], [-0.3, 0.56, 0.18, 0.17], [-0.1, 0.48, 0.14, 0.16], [-0.06, 0.46, 0.05, 0.05]]), '#ffffff', 'paint');
@@ -506,7 +507,7 @@ function scooter(): Design {
   tint.add(new THREE.SphereGeometry(0.15, 18, 12).scale(1.05, 0.72, 0.85).translate(0, 1.0, 0.42), '#ffffff', 'paint');
   tint.add(new THREE.TorusGeometry(0.245, 0.055, 8, 18, Math.PI * 0.8).rotateY(Math.PI / 2).rotateX(-0.45).translate(0, 0.23, 0.62), '#ffffff', 'paint');
   body.add(boxAt(0.3, 0.06, 0.46, 0, 0.28, 0.14), '#2a2c2f', 'rubber');
-  body.add(new THREE.SphereGeometry(1, 18, 10).scale(0.14, 0.06, 0.36).translate(0, 0.76, -0.36), '#1b1c1e', 'smooth');
+  body.add(new THREE.SphereGeometry(1, 18, 10).scale(0.14, 0.06, 0.36).translate(0, 0.76, -0.36), own ? '#a5673a' : '#1b1c1e', 'smooth');
   headlamp(body, 0.068, at(0, 0.995, 0.548, 0.1), { shell: null });
   signalLamp(body, 0.17, 0.07, at(0, 0.625, -0.862, 0.15, Math.PI), ['#a80d0a'], 0.045);
   for (const s of [-1, 1]) {
@@ -526,9 +527,23 @@ function scooter(): Design {
     body.add(limb(V(s * 0.23, 1.04, 0.345), V(s * 0.35, 1.04, 0.297), 0.018, 0.018, 10), '#111', 'rubber');
   }
   body.add(limb(V(-0.15, 0.3, -0.25), V(-0.17, 0.36, -0.78), 0.035, 0.045, 10), '#8d9195', 'metal'); // silencer
+  if (own) {
+    const cream = '#f3ead8';
+    for (const q of [-1, 1]) {
+      // Cream side panels with a chrome spear, gold badge, crash guard, footpeg.
+      body.add(new THREE.SphereGeometry(1, 24, 16).scale(0.035, 0.115, 0.27).translate(q * 0.158, 0.565, -0.46), cream, 'paint');
+      pipe(body, [V(q * 0.19, 0.6, -0.22), V(q * 0.197, 0.615, -0.46), V(q * 0.165, 0.63, -0.7)], 0.006, '#e3e6e8', 'chrome');
+      pipe(body, [V(q * 0.13, 0.3, -0.12), V(q * 0.26, 0.34, -0.3), V(q * 0.26, 0.5, -0.45), V(q * 0.17, 0.58, -0.6)], 0.011, '#d5d8da', 'chrome');
+      pad(body, 0.09, 0.02, 0.05, at(q * 0.22, 0.4, -0.24), '#1b1c1e', 'rubber', 0.008);
+    }
+    body.add(new THREE.CylinderGeometry(0.205, 0.175, 0.3, 18, 1, true, -0.75, 1.5).scale(1, 1, 0.53).rotateX(-0.28).translate(0, 0.72, 0.402), cream, 'paint');
+    pad(body, 0.085, 0.16, 0.012, at(0.12, 1.12, 0.35, -0.55, Math.PI), '#0b0d10', 'window', 0.005);
+    pad(body, 0.24, 0.14, 0.18, at(0, 0.86, -0.78), '#2b2622', 'smooth', 0.05);
+    pad(body, 0.2, 0.04, 0.02, at(0, 0.875, 0.503, 0.1), '#fdf6df', 'glow', 0.01);
+  }
   plate(body, 0.47, -0.885, false, 0.24);
   return {
-    body, tint, length: 1.8, colors: ['#b21f24', '#1e4f8f', '#e9e7e0', '#2b2d30', '#0f7a6d', '#e0a21a'],
+    body, tint, length: 1.8, colors: own ? ['#0f8f8a'] : ['#b21f24', '#1e4f8f', '#e9e7e0', '#2b2d30', '#0f7a6d', '#e0a21a'],
     wheels: [{ at: V(0, 0.23, 0.66), r: 0.23, w: 0.1, steers: true }, { at: V(0, 0.23, -0.6), r: 0.23, w: 0.1 }],
     seats: [
       { hips: V(0, 0.93, -0.28), lean: 0.08, feet: [V(0.12, 0.41, 0.12), V(-0.12, 0.41, 0.12)], hands: [V(0.3, 1.08, 0.25), V(-0.3, 1.08, 0.25)], grip: 0.85, spread: 0.3 },
@@ -537,8 +552,8 @@ function scooter(): Design {
   };
 }
 
-const DESIGNS: Record<Kind, () => Design> = { auto, bus, car: () => car(true), hatch: () => car(false), scooter };
-const WHEEL_STYLE: Record<Kind, 'alloy' | 'steel' | 'bus'> = { auto: 'steel', bus: 'bus', car: 'alloy', hatch: 'steel', scooter: 'steel' };
+const DESIGNS: Record<Kind, () => Design> = { auto, bus, car: () => car(true), hatch: () => car(false), scooter: () => scooter(), scooty: () => scooter(true) };
+const WHEEL_STYLE: Record<Kind, 'alloy' | 'steel' | 'bus'> = { auto: 'steel', bus: 'bus', car: 'alloy', hatch: 'steel', scooter: 'steel', scooty: 'alloy' };
 
 /** Hidden scene graph used to pose people before freezing them. Helmeted riders lose their hair under it. */
 function rider(lib: HumanLibrary, look: HumanLook, seat: Seat, helmetColor: string | null, materials: Materials) {
@@ -560,7 +575,7 @@ function rider(lib: HumanLibrary, look: HumanLook, seat: Seat, helmetColor: stri
 }
 
 /** Open-face helmet that sits on the crown and stops above the brows, with a raised visor and chin strap. */
-function helmet(b: MeshBuilder, head: THREE.Vector3, color: string) {
+export function helmet(b: MeshBuilder, head: THREE.Vector3, color: string) {
   // The head bone is at the base of the skull; the middle of the skull is a hand's breadth above and forward.
   const c = V(head.x, head.y + 0.105, head.z + 0.018);
   const shell = (grow: number, flip: boolean) => skin(36, 16, (u, v) => {

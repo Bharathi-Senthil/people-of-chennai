@@ -1,0 +1,14 @@
+{
+  "note": "What part of greater Chennai the app covers: the old central rectangle plus strips along the IT and metro corridors. Points are latitude, longitude; half is the half-width in metres.",
+  "box": [80.2185, 12.9935, 80.2995, 13.0915],
+  "strips": [
+    {"name": "OMR, Tidel Park to Siruseri", "half": 1250, "line": [[13.0066, 80.2475], [12.989, 80.249], [12.965, 80.246], [12.941, 80.236], [12.901, 80.2275], [12.873, 80.2265], [12.846, 80.226], [12.8255, 80.2185]]},
+    {"name": "Mount-Poonamallee Road, Guindy to Kattupakkam", "half": 1100, "line": [[13.0085, 80.2125], [13.0085, 80.2], [13.0156, 80.191], [13.0225, 80.176], [13.0359, 80.157], [13.042, 80.125]]},
+    {"name": "Arcot Road", "half": 700, "line": [[13.052, 80.228], [13.05, 80.212], [13.0425, 80.18], [13.0359, 80.157]]},
+    {"name": "GST Road, Guindy to Kattankulathur", "half": 800, "line": [[13.0085, 80.2], [12.995, 80.198], [12.9808, 80.1642], [12.967, 80.15], [12.945, 80.13], [12.925, 80.118], [12.892, 80.081], [12.867, 80.068], [12.845, 80.06], [12.8265, 80.047]]},
+    {"name": "Radial Road", "half": 650, "line": [[12.941, 80.236], [12.948, 80.208], [12.9555, 80.166], [12.967, 80.15]]},
+    {"name": "Sholinganallur to ELCOT", "half": 900, "line": [[12.901, 80.2275], [12.91, 80.208]]},
+    {"name": "Inner Ring Road and Anna Nagar", "half": 750, "line": [[13.0085, 80.2125], [13.0355, 80.2111], [13.05, 80.212], [13.0735, 80.1949], [13.085, 80.209], [13.084, 80.222]]},
+    {"name": "Ambattur Industrial Estate", "half": 900, "line": [[13.0735, 80.1949], [13.083, 80.181], [13.096, 80.166]]}
+  ]
+}

@@ -1,14 +1,14 @@
 # People of Chennai
 
-The real Chennai in 3D, in the browser, at true scale: about 9 × 11 km from Fort St. George and Central to Besant Nagar,
-and from T. Nagar to the Bay of Bengal. Streets, 111,000 building outlines, rivers, parks and the coastline come from
-OpenStreetMap and Overture Maps; some thirty landmarks stand on their real footprints as our own models. Walk, cycle or
+The real Chennai in 3D, in the browser, at true scale: the old city from Fort St. George to Besant Nagar, and the IT
+corridors out to Siruseri, Porur, Ambattur and Kattankulathur, joined by their real roads. Streets, 335,000 building outlines, metro lines, rivers, parks and the coastline come from
+OpenStreetMap and Overture Maps; some thirty landmarks stand on their real footprints as our own models. Walk, ride or
 drive anywhere, and meet the designers, developers and makers who build the city.
 
 Inspired by [People of Bengaluru](https://peopleofbengaluru.com). See
 [`docs/reference/peopleofbengaluru.com.md`](docs/reference/peopleofbengaluru.com.md)
 for what we learnt from it and how each idea maps to our own version. Lighting, motion and
-the bicycle took cues from BikeNYC ([notes](docs/reference/bikenyc.netlify.app.md)); vehicle detail and driving from
+riding took cues from BikeNYC ([notes](docs/reference/bikenyc.netlify.app.md)); vehicle detail and driving from
 VICE '86 ([notes](docs/reference/heat.pplx.app.md)).
 
 > All profiles in `src/data/people.ts` are **sample data** (invented names,
@@ -28,13 +28,16 @@ zoom, **click** the ground to walk there, **click a person** or press **E** near
 them to open their card, **Esc** to close. The "Met" chip (top right) lists
 everyone and can take you to them.
 
-**Driving and cycling:** stand beside the bicycle, or any auto, scooter, car or bus in the traffic, and press **F** to
-take it (its driver will have something to say). **W** goes, **S** brakes and reverses, **A/D** steer, **Space** is the
-handbrake, **Shift** sprints on the cycle, **H** sounds the horn, **V** switches between chase and driver's views, and
+**Riding and driving:** your teal scooty waits beside you and comes along when you travel. Stand beside it, or any auto,
+scooter, car or bus in the traffic, and press **F** to take it (a stranger will have something to say). **W** goes, **S** brakes and reverses, **A/D** steer, **Space** is the
+handbrake, **H** sounds the horn, **V** switches between chase and driver's views, and
 **F** gets out. On touch screens use the buttons and the thumb-stick: up to go, sideways to steer, back to brake.
 
 **Map:** **M** (or tap the small map) opens the city map. Click anywhere for directions by
-road, pick a famous place to go straight there, or a person to visit them.
+road, pick a famous place, IT park or metro station to go straight there, or a person to visit them. Metro lines being
+built are dashed.
+
+**Your look:** the shirt button (top left) changes clothes.
 
 On phones and tablets: put your left thumb anywhere in the bottom-left corner
 and a **thumb-stick** appears under it. Push a little to stroll, further to walk,
@@ -44,7 +47,7 @@ zoom, **tap** the ground to walk there or a person to meet them, and tap the
 
 ## How it's built
 
-Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds the city as compact tiles (10 MB in all;
+Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds the city as compact tiles (33 MB in all;
 a visitor downloads only what is near). As you move, a web worker turns tiles into geometry: painted walls and roofs out
 to about 1.2 km, and shops, balconies, sunshades, water tanks, kerbs, markings, lamps and trees within about 200 m.
 Heights are mostly missing from the map, so they are estimated; shop names and facades are invented.
@@ -70,6 +73,7 @@ src/
     pack.ts                tile file format
     tiles.worker.ts        tiles to geometry, off the main thread
     tiles.ts               streaming around the viewer; what is underfoot
+    metro.ts               viaducts, stations and running trains; lines being built have no trains
     greenery.ts            instanced trees, palms and street lights
     nature.ts              tree species and palms
     landmarks.ts           gopuram, lighthouse, basilica, Ripon, High Court, Central, stadium, Napier Bridge…
@@ -81,10 +85,11 @@ src/
                            and the facade/foliage shader tweaks
     colliders.ts           solid outlines in a hash grid
     terrain.ts             ground height and where one can go, for anything that moves
-  entities/                humans, player, NPCs, pedestrians, bicycle, seat + ik (posing riders),
+  entities/                humans, player, NPCs, pedestrians, shades, seat + ik (posing riders),
                            parts (lamps, mirrors, plates…), vehicles (models), traffic (other
                            drivers), drive (you at the wheel), evicted (whose it was), cows
   data/people.ts           Person schema + sample profiles
+  data/outfits.ts          looks the player can choose
   ui/ui.ts                 hero, loader, HUD, profile card, directory
   ui/map.ts                minimap, full map, street names, directions
   ui/joystick.ts           floating thumb-stick for touch screens
@@ -95,17 +100,18 @@ src/
 ```bash
 pip install overturemaps pyarrow shapely numpy mapbox_earcut
 for t in building segment water land land_use infrastructure; do
-  overturemaps download --bbox=80.218,12.993,80.300,13.092 -f geoparquet --type=$t -o data/$t.parquet
+  overturemaps download --bbox=80.020,12.790,80.300,13.115 -f geoparquet --type=$t -o data/$t.parquet
 done
 python scripts/map/build-map.py data public/map
 ```
 
+`scripts/map/coverage.json` says which parts of the city are built, `campuses.json` lists the IT parks and junctions.
 To add a landmark, give it a place in `scripts/map/landmarks.json` and a model in `src/world/landmarks.ts`. The map files
 stay under the ODbL and the OpenStreetMap credit must stay visible.
 
 ### Rebuilding the people
 
-`public/models/people/` holds nine people (about 7.4 MB), each with a near mesh, a far mesh and six clips. You only
+`public/models/people/` holds ten people (about 8.4 MB), each with a near mesh, a far mesh and six clips. You only
 need this to change them:
 
 1. Python with `bpy`, `numpy` and `pillow`; the [MPFB](https://static.makehumancommunity.org/mpfb.html) extension

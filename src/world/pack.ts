@@ -66,7 +66,7 @@ export function parse(buf: ArrayBuffer, o: number): Tile {
     const seed = hash(pts[0], pts[1]);
     const h = kind === 3 ? floors * 3.6 + 1 : kind === 5 ? Math.max(5.5, floors * 3.4) : kind === 6 ? 2.6 + seed * 0.7 : kind === 4 ? floors * 3.7 : floors * FLOOR;
     const civic = ['#E9DFC8', '#D9B48A', '#E6D3B1', '#C98F6B', '#EDE6D6', '#D7C4A0'];
-    const glass = ['#FFFFFF', '#E4EEF6', '#DCE9E2', '#F1E9DF'];
+    const glass = ['#ffffff', '#c9e4f7', '#bfe6e0', '#f0d9b8', '#d3d9f2', '#cfd6dc'];
     const shed = ['#B9B6AE', '#C7BFB0', '#A9AFB3', '#C2B59E'];
     const list = kind === 3 ? glass : kind === 4 ? civic : kind === 5 ? shed : COLORS.facades;
     buildings.push({ pts, floors, kind, front, dist: dist / 10, road, h, seed, color: list[Math.floor(hash(pts[1], pts[0]) * list.length)] });

@@ -4,11 +4,12 @@ import { MeshBuilder, limb, loft } from '../world/builder';
 import type { Materials } from '../world/materials';
 import type { Signals } from '../world/signals';
 import { Road, type Streets } from '../world/streets';
+import { terrain } from '../world/terrain';
 import type { HumanLibrary, HumanLook, ModelId } from './humans';
 import { Fleet, type Kind } from './vehicles';
 
-const TOP: Record<Kind, number> = { auto: 9, bus: 8.5, car: 12, hatch: 11.5, scooter: 10.5 };
-const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, scooter: 2.2 };
+const TOP: Record<Kind, number> = { auto: 9, bus: 8.5, car: 12, hatch: 11.5, scooter: 10.5, scooty: 10.5 };
+const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, scooter: 2.2, scooty: 2.2 };
 /** How fast one goes on each class of street, as a share of top speed. */
 const PACE = [1, 1, 1, 0.95, 0.85, 0.6, 0.6, 0.45, 0.4, 0.45, 0.3, 0.2];
 /** Vehicles live between these distances from the viewer. */
@@ -60,6 +61,8 @@ export interface Vehicle {
   heading: number;
   /** Set while it is out of the traffic. */
   free?: Pose;
+  /** The player's own scooty: it never joins the traffic. */
+  own?: boolean;
 }
 
 /** Someone or something on the road that drivers must not hit. */
@@ -77,6 +80,7 @@ export class Traffic {
   /** Models the library must have loaded first. */
   static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION, ...MOTORISTS].map((l) => l.model);
   readonly vehicles: Vehicle[] = [];
+  readonly scooty: Vehicle;
   private fleets = new Map<Kind, Fleet>();
   private rng: Rng;
   private lanes = new Map<number, Vehicle[]>();
@@ -84,13 +88,14 @@ export class Traffic {
   private busy = new Map<number, { v: Vehicle; d: number }>();
   private eye = { x: 0, z: 0 };
 
-  constructor(seed: number, materials: Materials, lib: HumanLibrary, private signals: Signals, private streets: Streets, density = 1) {
+  constructor(seed: number, readonly materials: Materials, lib: HumanLibrary, private signals: Signals, private streets: Streets, density = 1) {
     this.rng = new Rng(seed);
     this.group.name = 'traffic';
     const n = (k: number) => Math.max(1, Math.round(k * density));
     const counts: Array<[Kind, number]> = [['auto', n(15)], ['scooter', n(19)], ['hatch', n(11)], ['car', n(9)], ['bus', n(4)]];
+    counts.push(['scooty', 1]);
     for (const [kind, count] of counts) {
-      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : kind === 'bus' ? [] : [MOTORISTS];
+      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : kind === 'bus' || kind === 'scooty' ? [] : [MOTORISTS];
       const f = new Fleet(kind, count, materials, this.rng, lib, looks);
       this.fleets.set(kind, f);
       this.group.add(f.group);
@@ -101,6 +106,17 @@ export class Traffic {
         });
       }
     }
+    this.scooty = this.vehicles[this.vehicles.length - 1];
+    this.scooty.own = true;
+    this.park(0, 0, 0);
+  }
+
+  /** Leaves the player's scooty on its stand somewhere. */
+  park(x: number, z: number, heading: number) {
+    const s = this.scooty;
+    s.free = { x, y: terrain.height(x, z), z, heading, steer: 0.3, roll: 0.1, pitch: 0 };
+    s.v = 0;
+    this.fleet(s).empty.add(s.index);
   }
 
   /** Puts everyone on the streets around a new place at once. */
@@ -108,12 +124,14 @@ export class Traffic {
     this.eye = { x, z };
     this.busy.clear();
     for (const v of this.vehicles) {
+      if (v.own) continue;
       v.free = undefined;
       this.fleet(v).empty.delete(v.index);
       v.d = -1;
     }
     this.sort();
     for (const v of this.vehicles) {
+      if (v.own) continue;
       this.spawn(v, 22);
       v.grown = 1;
     }
@@ -479,7 +497,7 @@ export class Traffic {
   }
 
   halfWidth(v: Vehicle) {
-    return v.kind === 'bus' ? 1.25 : v.kind === 'scooter' ? 0.32 : v.kind === 'auto' ? 0.66 : 0.85;
+    return v.kind === 'bus' ? 1.25 : v.kind === 'scooter' || v.own ? 0.32 : v.kind === 'auto' ? 0.66 : 0.85;
   }
 
   /** The nearest vehicle you could climb into from here: beside you and not going fast. */
@@ -513,7 +531,7 @@ export class Traffic {
   /** Vehicles left behind go back to work once you are far away. */
   reclaim(pos: { x: number; z: number }, except: Vehicle | null) {
     for (const v of this.vehicles) {
-      if (!v.free || v === except || Math.hypot(v.free.x - pos.x, v.free.z - pos.z) < 140) continue;
+      if (!v.free || v.own || v === except || Math.hypot(v.free.x - pos.x, v.free.z - pos.z) < 140) continue;
       v.free = undefined;
       v.d = -1;
       v.v = v.a = v.pitch = 0;
@@ -538,7 +556,7 @@ export class Traffic {
       this.p.set(f.x, f.y, f.z);
       if (!this.seen(camera)) return;
       this.one.setScalar(1);
-      this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, f.heading, v.kind === 'scooter' ? f.roll : 0, 'YXZ')), this.one);
+      this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, f.heading, v.kind === 'scooter' || v.own ? f.roll : 0, 'YXZ')), this.one);
       this.body.compose(this.p, this.qt.setFromEuler(this.e.set(f.pitch, f.heading, f.roll, 'YXZ')), this.one);
       this.fleet(v).add(v.index, this.base, this.body, v.spin, f.steer);
       return;
