@@ -1,3 +1,4 @@
+import { distance } from './map';
 import type { Person } from '../data/people';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -100,10 +101,17 @@ export class UI {
     const el = $('#guide');
     el.hidden = metres === null;
     if (metres !== null) {
-      const t = `${Math.round(metres / 5) * 5} m`;
+      const t = distance(metres);
       const span = $('span', el);
       if (span.textContent !== t) span.textContent = t;
     }
+  }
+
+  /** Dims the screen with a line of text while travelling; null lifts it. */
+  veil(text: string | null) {
+    const el = $('#veil');
+    if (text) $('span', el).textContent = text;
+    el.classList.toggle('on', !!text);
   }
 
   toast(text: string) {

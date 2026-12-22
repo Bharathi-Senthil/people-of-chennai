@@ -1,39 +1,4 @@
-// World layout. Units are metres. +X is east (towards the sea), +Z is south.
-
-export const ROAD = 10;
-export const BLOCK = 26;
-export const CELL = ROAD + BLOCK;
-export const GRID = 7;
-export const SIDEWALK = 3;
-
-/** City spans [CITY_MIN, CITY_MAX] on both axes; roads sit on every cell boundary. */
-export const CITY_MIN = -(GRID * CELL + ROAD) / 2;
-export const CITY_MAX = -CITY_MIN;
-/** Sand runs from the beach road to the waterline. */
-export const WATERLINE_X = CITY_MAX + 40;
-export const BEACH_HALF_Z = 210;
-
 export const SEED = 600_001; // Chennai PIN code prefix, for luck.
-
-export interface Rect {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  /** Top of the obstacle; the camera may pass above it. */
-  h: number;
-}
-
-export function blockBounds(bx: number, bz: number) {
-  const minX = CITY_MIN + bx * CELL + ROAD;
-  const minZ = CITY_MIN + bz * CELL + ROAD;
-  return { minX, maxX: minX + BLOCK, minZ, maxZ: minZ + BLOCK, cx: minX + BLOCK / 2, cz: minZ + BLOCK / 2 };
-}
-
-/** Centre line of road i (0..GRID) on either axis. */
-export function roadCenter(i: number) {
-  return CITY_MIN + i * CELL + ROAD / 2;
-}
 
 export const COLORS = {
   ink: '#0F1E33',

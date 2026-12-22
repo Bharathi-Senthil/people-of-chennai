@@ -11,8 +11,11 @@ import type { HumanLook } from '../entities/humans';
 
 export type Archetype = 'developer' | 'designer' | 'founder' | 'researcher' | 'maker' | 'creative';
 
-/** A sidewalk spot on block (bx, bz): side of the block and 0..1 along it, or an exact point. */
-export type Spot = { block: [number, number]; side: 'n' | 's' | 'e' | 'w'; t: number } | { at: [number, number]; facing: number };
+/** Real latitude and longitude, and what the place is called. They stand on the nearest free ground. */
+export interface Spot {
+  at: [number, number];
+  place: string;
+}
 
 export interface Person {
   id: string;
@@ -46,7 +49,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Ask me about the kolam pattern generator I am building.', emoji: '🌸' },
     archetype: 'designer',
     look: { model: 'w-kurti', top: '#7B2C8F' },
-    spot: { block: [3, 2], side: 'e', t: 0.25 },
+    spot: { at: [13.03425, 80.26935], place: 'By the temple tank' },
     sample: true,
   },
   {
@@ -60,7 +63,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Shipping a Tamil keyboard for the web this month.', emoji: '⌨️' },
     archetype: 'developer',
     look: { model: 'm-tee', top: '#1F7F78' },
-    spot: { block: [4, 1], side: 'w', t: 0.6 },
+    spot: { at: [13.03505, 80.27035], place: 'North Mada Street' },
     sample: true,
   },
   {
@@ -74,7 +77,7 @@ export const PEOPLE: Person[] = [
     links: { linkedin: '#', x: '#' },
     archetype: 'founder',
     look: { model: 'w-saree', top: '#A3123A', bottom: '#1E5B3A' },
-    spot: { block: [5, 2], side: 'w', t: 0.4 },
+    spot: { at: [13.03712, 80.26795], place: 'Luz Corner' },
     sample: true,
   },
   {
@@ -88,7 +91,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Testing our sand-sifting robot here every Sunday morning.', emoji: '🤖' },
     archetype: 'maker',
     look: { model: 'm-tee', top: '#E8E2D2', skin: SKIN[2] },
-    spot: { at: [150, -24], facing: -Math.PI / 2 },
+    spot: { at: [13.0412, 80.2809], place: 'Marina Beach' },
     sample: true,
   },
   {
@@ -101,7 +104,7 @@ export const PEOPLE: Person[] = [
     links: { linkedin: '#', portfolio: '#' },
     archetype: 'researcher',
     look: { model: 'w-tee', top: '#23406E' },
-    spot: { block: [4, 5], side: 'n', t: 0.35 },
+    spot: { at: [13.03335, 80.27845], place: 'San Thome Basilica' },
     sample: true,
   },
   {
@@ -115,7 +118,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Bring me your broken radio. I will bring the soldering iron.', emoji: '🔧' },
     archetype: 'maker',
     look: { model: 'm-casual', skin: SKIN[1] },
-    spot: { block: [1, 2], side: 'e', t: 0.3 },
+    spot: { at: [13.0822, 80.27565], place: 'Chennai Central' },
     sample: true,
   },
   {
@@ -128,7 +131,7 @@ export const PEOPLE: Person[] = [
     links: { linkedin: '#' },
     archetype: 'designer',
     look: { model: 'w-kurti', top: '#D9961A', skin: SKIN[3] },
-    spot: { block: [2, 2], side: 'e', t: 0.7 },
+    spot: { at: [13.04135, 80.2368], place: 'Pondy Bazaar' },
     sample: true,
   },
   {
@@ -142,7 +145,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Playtesting a gully-cricket game. Want to bowl?', emoji: '🏏' },
     archetype: 'developer',
     look: { model: 'm-shirt' },
-    spot: { block: [1, 3], side: 'e', t: 0.5 },
+    spot: { at: [13.06135, 80.28035], place: 'Chepauk Stadium' },
     sample: true,
   },
   {
@@ -154,7 +157,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', x: '#' },
     archetype: 'creative',
     look: { model: 'w-formal', skin: SKIN[1] },
-    spot: { block: [6, 3], side: 'w', t: 0.5 },
+    spot: { at: [13.0588, 80.2757], place: 'Triplicane High Road' },
     sample: true,
   },
   {
@@ -167,7 +170,7 @@ export const PEOPLE: Person[] = [
     links: { linkedin: '#' },
     archetype: 'developer',
     look: { model: 'm-office', skin: SKIN[2] },
-    spot: { block: [5, 6], side: 'n', t: 0.5 },
+    spot: { at: [13.01745, 80.2407], place: 'Anna Centenary Library' },
     sample: true,
   },
   {
@@ -181,7 +184,7 @@ export const PEOPLE: Person[] = [
     note: { text: 'Sketching the mandapam today. Old granite keeps the courtyard cool.', emoji: '✏️' },
     archetype: 'creative',
     look: { model: 'w-saree', top: '#1C6E72', bottom: '#8C1D40', skin: SKIN[3] },
-    spot: { at: [33, -30], facing: -Math.PI / 2 },
+    spot: { at: [13.0495, 80.2812], place: 'Vivekananda House' },
     sample: true,
   },
   {
@@ -194,7 +197,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#', x: '#' },
     archetype: 'developer',
     look: { model: 'm-casual', skin: SKIN[4] },
-    spot: { block: [6, 1], side: 'e', t: 0.5 },
+    spot: { at: [13.0003, 80.2721], place: 'Elliot’s Beach' },
     sample: true,
   },
 ];

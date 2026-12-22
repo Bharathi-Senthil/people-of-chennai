@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { BEACH_HALF_Z, CITY_MAX, CITY_MIN, WATERLINE_X } from '../config';
 import { MeshBuilder, limb } from '../world/builder';
 import type { Colliders } from '../world/colliders';
-import { groundHeight } from '../world/districts';
+import { terrain } from '../world/terrain';
 import type { Materials } from '../world/materials';
 import type { Human } from './humans';
 import { at, decal, headlamp, pad, signalLamp } from './parts';
@@ -266,7 +265,7 @@ export class Bicycle {
   }
 
   place(x: number, z: number, heading: number) {
-    this.position.set(x, groundHeight(x, z), z);
+    this.position.set(x, terrain.height(x, z), z);
     this.heading = heading;
     this.root.rotation.y = heading;
   }
@@ -300,17 +299,18 @@ export class Bicycle {
     const px = p.x;
     const pz = p.z;
     this.colliders.resolve(p, 0.42);
-    p.x = THREE.MathUtils.clamp(p.x, CITY_MIN - 4, WATERLINE_X - 3);
-    const zLimit = p.x > CITY_MAX ? BEACH_HALF_Z - 4 : -CITY_MIN + 4;
-    p.z = THREE.MathUtils.clamp(p.z, -zLimit, zLimit);
+    if (!terrain.open(p.x, p.z)) {
+      p.x = px - Math.sin(this.heading) * step;
+      p.z = pz - Math.cos(this.heading) * step;
+    }
     const pushed = Math.hypot(p.x - px, p.z - pz);
     if (pushed > 1e-4 && step > 0) this.speed *= Math.max(0, 1 - Math.min(1, pushed / step) * Math.min(1, dt * 14));
 
     // Each wheel finds the ground, so the bike pitches up kerbs instead of jumping.
     const s = Math.sin(this.heading);
     const c = Math.cos(this.heading);
-    const hf = groundHeight(p.x + s * FRONT.z, p.z + c * FRONT.z);
-    const hr = groundHeight(p.x + s * REAR.z, p.z + c * REAR.z);
+    const hf = terrain.height(p.x + s * FRONT.z, p.z + c * FRONT.z);
+    const hr = terrain.height(p.x + s * REAR.z, p.z + c * REAR.z);
     p.y = THREE.MathUtils.damp(p.y, (hf + hr) / 2, 16, dt);
     const accel = dt > 0 ? (this.speed - before) / dt : 0;
     this.pitch = THREE.MathUtils.damp(this.pitch, Math.atan((hr - hf) / WHEELBASE) - THREE.MathUtils.clamp(accel, -5, 3) * 0.003, 14, dt);

@@ -97,8 +97,7 @@ export function surfaced<T extends THREE.MeshStandardMaterial>(mat: T, s: Surfac
         vec3 sA = abs(sN);
         vec3 sT, sB;
         if (sA.y > sA.x && sA.y > sA.z) { sT = vec3(1.0, 0.0, 0.0); sB = vec3(0.0, 0.0, -sign(sN.y)); }
-        else if (sA.x > sA.z) { sT = vec3(0.0, 0.0, -sign(sN.x)); sB = vec3(0.0, 1.0, 0.0); }
-        else { sT = vec3(sign(sN.z), 0.0, 0.0); sB = vec3(0.0, 1.0, 0.0); }
+        else { sT = normalize(vec3(sN.z, 0.0, -sN.x) + vec3(1e-5, 0.0, 0.0)); sB = vec3(0.0, 1.0, 0.0); } // walls at any angle
         vec2 sM = vec2(dot(sP, sT), dot(sP, sB));
         vec2 sUV = sM / ${f(tile)};
         ${slabs

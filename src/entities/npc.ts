@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { Person } from '../data/people';
-import { spotPosition } from '../world/spots';
+import { terrain } from '../world/terrain';
 import type { Human } from './humans';
 
 /** A person standing in the city: body, name tag and an invisible click target. */
@@ -9,15 +9,15 @@ export class Npc {
   readonly hit: THREE.Mesh;
   readonly label: CSS2DObject;
   readonly position: THREE.Vector3;
-  readonly baseFacing: number;
+  baseFacing: number;
   private tagEl: HTMLDivElement;
 
   constructor(
     readonly person: Person,
     readonly character: Human,
+    spot: { x: number; z: number; facing: number },
   ) {
-    const spot = spotPosition(person.spot);
-    this.position = this.character.root.position.set(spot.x, 0.25, spot.z);
+    this.position = this.character.root.position.set(spot.x, 0.1, spot.z);
     this.baseFacing = spot.facing;
     this.character.root.rotation.y = spot.facing;
     this.character.root.userData.npc = this;
@@ -48,6 +48,11 @@ export class Npc {
     return this.character.root;
   }
 
+  turnTo(facing: number) {
+    this.baseFacing = facing;
+    this.character.root.rotation.y = facing;
+  }
+
   setMet(met: boolean) {
     this.tagEl.classList.toggle('met', met);
   }
@@ -56,6 +61,12 @@ export class Npc {
     const dx = player.x - this.position.x;
     const dz = player.z - this.position.z;
     const d = Math.hypot(dx, dz);
+    this.character.root.visible = d < 220;
+    if (d > 220) {
+      this.label.visible = false;
+      return;
+    }
+    this.position.y = terrain.height(this.position.x, this.position.z);
     const want = d < 9 ? Math.atan2(dx, dz) : this.baseFacing;
     const root = this.character.root;
     root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 3));

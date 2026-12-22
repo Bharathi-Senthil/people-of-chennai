@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { BEACH_HALF_Z, CITY_MAX, CITY_MIN, WATERLINE_X } from '../config';
 import type { FollowCamera, Input } from '../core/controls';
 import type { Colliders } from '../world/colliders';
-import { groundHeight } from '../world/districts';
+import { terrain } from '../world/terrain';
 import { RUN_AT } from '../ui/joystick';
 import type { Human } from './humans';
 
@@ -38,7 +37,7 @@ export class Player {
   }
 
   teleport(x: number, z: number, heading: number) {
-    this.position.set(x, groundHeight(x, z), z);
+    this.position.set(x, terrain.height(x, z), z);
     this.heading = heading;
     this.character.root.rotation.set(0, heading, 0, 'YXZ');
     this.walkTo = null;
@@ -88,13 +87,11 @@ export class Player {
       const before = this.position.clone();
       this.position.addScaledVector(dir, this.speed * dt);
       this.colliders.resolve(this.position, RADIUS);
-      this.position.x = THREE.MathUtils.clamp(this.position.x, CITY_MIN - 4, WATERLINE_X - 3);
-      const zLimit = this.position.x > CITY_MAX ? BEACH_HALF_Z - 4 : -CITY_MIN + 4;
-      this.position.z = THREE.MathUtils.clamp(this.position.z, -zLimit, zLimit);
+      if (!terrain.open(this.position.x, this.position.z)) this.position.copy(before);
       // Stuck against a wall while click-walking: give up rather than moonwalk.
       if (this.walkTo && before.distanceToSquared(this.position) < (this.speed * dt * 0.2) ** 2) this.walkTo = null;
     }
-    this.position.y = THREE.MathUtils.damp(this.position.y, groundHeight(this.position.x, this.position.z), 18, dt);
+    this.position.y = THREE.MathUtils.damp(this.position.y, terrain.height(this.position.x, this.position.z), 18, dt);
     this.character.root.rotation.set(0, this.heading, this.lean, 'YXZ');
     this.character.update(dt, this.speed);
   }

@@ -32,7 +32,12 @@ export type MatKey =
   | 'clear'
   | 'tint'
   | 'decals'
-  | 'canvas';
+  | 'canvas'
+  | 'ground'
+  | 'canal'
+  | 'court'
+  | 'ballast'
+  | 'roof';
 export type Materials = Record<MatKey, THREE.Material>;
 
 /** Small deterministic PRNG so textures come out the same on every load. */
@@ -139,8 +144,13 @@ function foliage(mat: THREE.MeshStandardMaterial) {
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
         float sway = smoothstep(1.5, 7.0, position.y) * 0.06;
-        transformed.x += sin(windTime * 1.4 + position.x * 0.35 + position.z * 0.2) * sway;
-        transformed.z += cos(windTime * 1.1 + position.z * 0.3) * sway * 0.6;`,
+        #ifdef USE_INSTANCING
+        float gust = instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.2;
+        #else
+        float gust = 0.0;
+        #endif
+        transformed.x += sin(windTime * 1.4 + gust + position.x * 0.35 + position.z * 0.2) * sway;
+        transformed.z += cos(windTime * 1.1 + gust + position.z * 0.3) * sway * 0.6;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -785,6 +795,11 @@ export function createMaterials(surfaces: Surfaces): Materials {
     clear: std({ vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.04, metalness: 0.1, envMapIntensity: 1.6, side: THREE.DoubleSide }),
     tint: std({ vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false, roughness: 0.04, metalness: 0.3, envMapIntensity: 1.4 }),
     decals: std({ vertexColors: true, roughness: 0.5, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    ground: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'concrete', { tile: 3.4, bump: 0.8, breakup: true }),
+    canal: std({ vertexColors: true, roughness: 0.08, metalness: 0.1, envMapIntensity: 1.1 }),
+    court: surfaced(std({ vertexColors: true, roughness: 0.95 }), S, 'sand', { tile: 4, bump: 0.5, breakup: true }),
+    ballast: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'asphalt', { tile: 1.6, bump: 1.6 }),
+    roof: surfaced(std({ vertexColors: true, roughness: 0.95 }), S, 'concrete', { tile: 2.6, bump: 0.8, breakup: true, grime: 0.4 }),
     canvas: std({ vertexColors: true, roughness: 0.82, envMapIntensity: 0.7 }),
     lamp: glowing(std({ vertexColors: true, roughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0.6 })),
   };

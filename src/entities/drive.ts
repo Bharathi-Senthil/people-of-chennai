@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { BEACH_HALF_Z, CITY_MAX, CITY_MIN, WATERLINE_X } from '../config';
 import type { Colliders } from '../world/colliders';
-import { groundHeight } from '../world/districts';
+import { terrain } from '../world/terrain';
 import type { Human } from './humans';
 import { sit } from './seat';
 import type { Pose, Traffic, Vehicle } from './traffic';
@@ -174,14 +173,18 @@ export class Drive {
     }
     if (hit > 1) this.bump = Math.max(this.bump, Math.min(1, hit / 9));
 
-    p.x = THREE.MathUtils.clamp(p.x, CITY_MIN - 6, WATERLINE_X - 6);
-    const zLimit = p.x > CITY_MAX - 12 ? BEACH_HALF_Z - 6 : -CITY_MIN + 6;
-    p.z = THREE.MathUtils.clamp(p.z, -zLimit, zLimit);
+    if (!terrain.open(p.x + s2 * hl, p.z + c2 * hl) || !terrain.open(p.x, p.z)) {
+      // Water's edge or the end of the map.
+      p.x -= this.vx * dt * 1.02;
+      p.z -= this.vz * dt * 1.02;
+      this.vx *= -0.15;
+      this.vz *= -0.15;
+    }
 
     // Body: wheels find the kerb, springs lag behind.
     const reach = h.wheelbase / 2;
-    const f = groundHeight(p.x + s2 * reach, p.z + c2 * reach);
-    const b = groundHeight(p.x - s2 * reach, p.z - c2 * reach);
+    const f = terrain.height(p.x + s2 * reach, p.z + c2 * reach);
+    const b = terrain.height(p.x - s2 * reach, p.z - c2 * reach);
     p.y = THREE.MathUtils.damp(p.y, (f + b) / 2, 14, dt);
     this.accel = THREE.MathUtils.damp(this.accel, (this.speed - before) / dt, 7, dt);
     this.sideways = THREE.MathUtils.damp(this.sideways, yaw * along, 6, dt);

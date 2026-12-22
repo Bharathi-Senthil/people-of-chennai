@@ -1,11 +1,8 @@
-import { BEACH_HALF_Z, BLOCK, CELL, CITY_MAX, CITY_MIN, GRID, ROAD, WATERLINE_X, blockBounds, roadCenter } from '../config';
-import type { Colliders } from '../world/colliders';
-import { TANK_BLOCK, TEMPLE_BLOCK, blockKind, districtOfBlock } from '../world/districts';
-
-export interface Pt {
-  x: number;
-  z: number;
-}
+import type { City } from '../world/tiles';
+import type { Geo, Landmark } from '../world/geo';
+import { inflate, mapUrl } from '../world/geo';
+import { tilesIn } from '../world/pack';
+import { Road, type Pt, type Streets } from '../world/streets';
 
 export interface MapPerson extends Pt {
   id: string;
@@ -24,161 +21,17 @@ export interface MapState {
   people: MapPerson[];
 }
 
-const NS = ['Panagal Park Rd', 'Usman Road', 'Pondy Bazaar', 'Luz Church Road', 'Kutchery Road', 'R.K. Mutt Road', 'Santhome High Road', 'Kamarajar Salai'];
-const EW = ['Cathedral Road', 'Radhakrishnan Salai', 'North Mada Street', 'Tank Square', 'South Mada Street', 'Greenways Road', 'Rajiv Gandhi Salai', 'Sardar Patel Road'];
-
-/** Name of the street at a point, or null away from any road. */
-export function streetAt(x: number, z: number): string | null {
-  if (x > CITY_MAX + 5) return null;
-  const near = (v: number) => {
-    const i = Math.round((v - roadCenter(0)) / CELL);
-    return i >= 0 && i <= GRID ? { i, d: Math.abs(v - roadCenter(i)) } : { i: -1, d: 99 };
-  };
-  const a = near(x);
-  const b = near(z);
-  if (Math.min(a.d, b.d) > ROAD / 2 + 4) return null;
-  return a.d <= b.d ? NS[a.i] : EW[b.i];
-}
-
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-
-/** Shortest way along the streets from one point to another. */
-export function route(from: Pt, to: Pt): Pt[] {
-  const snap = (p: Pt) => {
-    // Nearest point on the nearest road, and the junctions at either end of that stretch.
-    const x = clamp(p.x, roadCenter(0), roadCenter(GRID));
-    const z = clamp(p.z, roadCenter(0), roadCenter(GRID));
-    const i = Math.round((x - roadCenter(0)) / CELL);
-    const j = Math.round((z - roadCenter(0)) / CELL);
-    if (Math.abs(x - roadCenter(i)) <= Math.abs(z - roadCenter(j))) {
-      const k = clamp(Math.floor((z - roadCenter(0)) / CELL), 0, GRID - 1);
-      return { p: { x: roadCenter(i), z }, ends: [[i, k], [i, k + 1]], key: `x${i}:${k}` };
-    }
-    const k = clamp(Math.floor((x - roadCenter(0)) / CELL), 0, GRID - 1);
-    return { p: { x, z: roadCenter(j) }, ends: [[k, j], [k + 1, j]], key: `z${j}:${k}` };
-  };
-  const a = snap(from);
-  const b = snap(to);
-  if (Math.hypot(to.x - from.x, to.z - from.z) < 14) return [from, to];
-  if (a.key === b.key) return [from, a.p, b.p, to];
-  // On a full grid the best way between two junctions is any L; try each end and keep the shortest with fewest turns.
-  let best: Pt[] = [];
-  let bestLen = Infinity;
-  for (const [i0, j0] of a.ends) for (const [i1, j1] of b.ends) for (const first of [0, 1]) {
-    const J = (i: number, j: number) => ({ x: roadCenter(i), z: roadCenter(j) });
-    const path = [from, a.p, J(i0, j0), first ? J(i1, j0) : J(i0, j1), J(i1, j1), b.p, to];
-    let len = 0;
-    let turns = 0;
-    for (let k = 1; k < path.length; k++) len += Math.hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z);
-    for (let k = 2; k < path.length; k++) {
-      const [p, q, r] = [path[k - 2], path[k - 1], path[k]];
-      if (Math.abs((q.x - p.x) * (r.z - q.z) - (q.z - p.z) * (r.x - q.x)) > 0.5) turns++;
-    }
-    len += turns * 2;
-    if (len < bestLen) {
-      bestLen = len;
-      best = path;
-    }
-  }
-  return best.filter((p, i) => !i || Math.hypot(p.x - best[i - 1].x, p.z - best[i - 1].z) > 0.4);
-}
-
-export const routeLength = (path: Pt[]) => path.reduce((n, p, i) => (i ? n + Math.hypot(p.x - path[i - 1].x, p.z - path[i - 1].z) : 0), 0);
+const length = (path: Pt[]) => path.reduce((n, p, i) => (i ? n + Math.hypot(p.x - path[i - 1].x, p.z - path[i - 1].z) : 0), 0);
+export const distance = (m: number) => (m < 950 ? `${Math.max(5, Math.round(m / 5) * 5)} m` : `${(m / 1000).toFixed(1)} km`);
 
 const INK = '#0b1524';
-const LAND = '#1b2a33';
-const ROADC = '#51658a';
+const LAND = '#1a2738';
 const GOLD = '#ffb02e';
 const FONT = '"DM Sans Variable", system-ui, sans-serif';
-
-/** North-up drawing of the city in world metres (context already scaled to metres). */
-function drawCity(c: CanvasRenderingContext2D, colliders: Colliders, detail: boolean) {
-  c.fillStyle = LAND;
-  c.fillRect(-900, -900, 900 + CITY_MAX + 6, 1800);
-  // Sand, then the bay with a soft surf line.
-  c.fillStyle = '#b89d68';
-  c.fillRect(CITY_MAX + 5, -900, WATERLINE_X - CITY_MAX - 5, 1800);
-  const sea = c.createLinearGradient(WATERLINE_X - 5, 0, WATERLINE_X + 60, 0);
-  sea.addColorStop(0, '#2f7f8a');
-  sea.addColorStop(1, '#14495f');
-  c.fillStyle = sea;
-  c.fillRect(WATERLINE_X - 5, -900, 900, 1800);
-  c.fillStyle = 'rgba(255,255,255,0.45)';
-  c.fillRect(WATERLINE_X - 5.6, -900, 1.2, 1800);
-  // Streets.
-  c.fillStyle = ROADC;
-  for (let i = 0; i <= GRID; i++) {
-    c.fillRect(roadCenter(i) - ROAD / 2, CITY_MIN - 14, ROAD, CITY_MAX - CITY_MIN + 28);
-    c.fillRect(CITY_MIN - 14, roadCenter(i) - ROAD / 2, CITY_MAX - CITY_MIN + 14, ROAD);
-  }
-  c.fillRect(roadCenter(GRID) - ROAD / 2, -BEACH_HALF_Z, ROAD, BEACH_HALF_Z * 2);
-  const tone = { mylapore: '#24324c', tnagar: '#2a2f4d', omr: '#1f3550', marina: '#27374a' };
-  for (let bx = 0; bx < GRID; bx++) for (let bz = 0; bz < GRID; bz++) {
-    const b = blockBounds(bx, bz);
-    const kind = blockKind(bx, bz);
-    c.fillStyle = kind === 'park' ? '#2f6b45' : kind === 'temple' ? '#5b4030' : kind === 'tank' ? '#5a5140' : tone[districtOfBlock(bx, bz)];
-    c.beginPath();
-    c.roundRect(b.minX, b.minZ, BLOCK, BLOCK, 1.6);
-    c.fill();
-    if (kind === 'tank') {
-      c.fillStyle = '#3a97a8';
-      c.fillRect(b.cx - 5, b.cz - 5, 10, 10);
-    }
-  }
-  // Buildings: footprint with a lit roof edge and a short shadow.
-  const big = colliders.rects.filter((r) => r.h > 4.2 && r.h < 90 && r.maxX - r.minX > 2.6 && r.maxZ - r.minZ > 2.6);
-  c.fillStyle = 'rgba(0,0,0,0.28)';
-  for (const r of big) c.fillRect(r.minX + 0.9, r.minZ + 0.9, r.maxX - r.minX, r.maxZ - r.minZ);
-  for (const r of big) {
-    const t = clamp((r.h - 4) / 40, 0, 1);
-    c.fillStyle = `hsl(${216 - t * 8} ${26 + t * 12}% ${33 + t * 17}%)`;
-    c.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
-    if (detail) {
-      c.strokeStyle = 'rgba(255,255,255,0.13)';
-      c.lineWidth = 0.22;
-      c.strokeRect(r.minX + 0.4, r.minZ + 0.4, r.maxX - r.minX - 0.8, r.maxZ - r.minZ - 0.8);
-    }
-  }
-  // Trees.
-  c.fillStyle = 'rgba(94,170,105,0.7)';
-  for (const r of colliders.rects) {
-    if (r.h !== 3 || r.maxX - r.minX > 0.9) continue;
-    c.beginPath();
-    c.arc((r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2, 1.5, 0, 7);
-    c.fill();
-  }
-  if (!detail) return;
-  c.strokeStyle = 'rgba(255,255,255,0.22)';
-  c.lineWidth = 0.25;
-  c.setLineDash([2.4, 2.6]);
-  for (let i = 0; i <= GRID; i++) {
-    c.beginPath();
-    c.moveTo(roadCenter(i), CITY_MIN);
-    c.lineTo(roadCenter(i), CITY_MAX);
-    c.moveTo(CITY_MIN, roadCenter(i));
-    c.lineTo(CITY_MAX, roadCenter(i));
-    c.stroke();
-  }
-  c.setLineDash([]);
-}
-
-const PLACES: Array<Pt & { icon: string; name: string }> = [
-  { ...centre(TEMPLE_BLOCK), icon: '🛕', name: 'Kapali Temple' },
-  { ...centre(TANK_BLOCK), icon: '💧', name: 'Temple Tank' },
-  { x: CITY_MAX + 16, z: 60, icon: '🗼', name: 'Lighthouse' },
-  { x: 11.4, z: -30, icon: '☕', name: 'Kaapi Stall' },
-  { x: CITY_MAX + 26, z: -60, icon: '🏖️', name: 'Marina Beach' },
-];
-function centre(b: readonly [number, number]) {
-  const k = blockBounds(b[0], b[1]);
-  return { x: k.cx, z: k.cz };
-}
-
-const DISTRICTS = [
-  { x: -72, z: -108, name: 'T. NAGAR' },
-  { x: 36, z: -108, name: 'MYLAPORE' },
-  { x: 0, z: 108, name: 'OMR · IT CORRIDOR' },
-  { x: 205, z: 40, name: 'BAY OF BENGAL' },
+/** Street styles by class: colour, and the scale (pixels per metre) from which they are drawn. */
+const STYLE: Array<[string, number]> = [
+  ['#c79a4a', 0], ['#c79a4a', 0], ['#b08f56', 0], ['#7f8fb0', 0], ['#6d7fa3', 0.09], ['#566890', 0.22], ['#566890', 0.22], ['#4d5d82', 0.35], ['#465576', 0.5], ['#4d5d82', 0.4], ['#465576', 0.7], ['#465576', 0.7],
 ];
 
 /** The corner map and the full-screen one. */
@@ -192,12 +45,19 @@ export class CityMap {
   private full = document.getElementById('map') as HTMLElement;
   private canvas = this.full.querySelector('canvas') as HTMLCanvasElement;
   private pop = document.getElementById('map-pop') as HTMLElement;
-  private base?: HTMLCanvasElement;
-  private colliders?: Colliders;
+  private city?: City;
+  private geo?: Geo;
+  private streets?: Streets;
+  private land?: { water: Path2D; park: Path2D; sand: Path2D; sea: Path2D };
+  private roads: Path2D[] = [];
+  /** Building outlines by file, fetched as the big map is explored. */
+  private blocks = new Map<string, Path2D | null>();
+  private routeDue = 0;
   private state?: MapState;
-  private view = { x: 20, z: 0, s: 3 };
+  private view = { x: 0, z: 0, s: 0.6 };
   private due = 0;
-  private picked: MapPerson | null = null;
+  private picked: (Pt & { name: string }) | null = null;
+  onTravel?: (m: Landmark) => void;
 
   constructor() {
     this.mini.addEventListener('click', () => this.toggle(true));
@@ -214,16 +74,96 @@ export class CityMap {
     return !this.full.hidden;
   }
 
-  build(colliders: Colliders) {
-    this.colliders = colliders;
-    const k = 4;
-    const cv = document.createElement('canvas');
-    cv.width = 400 * k;
-    cv.height = 440 * k;
-    const c = cv.getContext('2d')!;
-    c.setTransform(k, 0, 0, k, 180 * k, 220 * k);
-    drawCity(c, colliders, false);
-    this.base = cv;
+  build(city: City, geo: Geo, streets: Streets) {
+    this.city = city;
+    this.geo = geo;
+    this.streets = streets;
+    const shape = (rings: number[][]) => {
+      const p = new Path2D();
+      for (const r of rings) {
+        for (let i = 0; i < r.length; i += 2) if (i) p.lineTo(r[i], r[i + 1]); else p.moveTo(r[i], r[i + 1]);
+        p.closePath();
+      }
+      return p;
+    };
+    const { meta } = geo;
+    const sea = new Path2D();
+    const { coast } = meta;
+    sea.moveTo(20000, coast.z0 - 9000);
+    sea.lineTo(coast.x[0], coast.z0 - 9000);
+    coast.x.forEach((x, i) => sea.lineTo(x, coast.z0 + i * coast.step));
+    sea.lineTo(coast.x[coast.x.length - 1], coast.z0 + 20000);
+    sea.lineTo(20000, coast.z0 + 20000);
+    this.land = { water: shape(meta.water), park: shape(meta.park), sand: shape(meta.sand), sea };
+    this.roads = STYLE.map(() => new Path2D());
+    for (let e = 0; e < streets.count; e++) {
+      const p = this.roads[streets.cls[e]];
+      for (let i = streets.first[e]; i < streets.first[e + 1]; i++) if (i > streets.first[e]) p.lineTo(streets.px[i], streets.pz[i]); else p.moveTo(streets.px[i], streets.pz[i]);
+    }
+    // Quick jumps to the famous places.
+    const row = document.getElementById('map-places')!;
+    for (const m of meta.landmarks) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `${m.icon} ${m.name}`;
+      b.addEventListener('click', () => {
+        this.view.x = m.x;
+        this.view.z = m.z;
+        this.view.s = Math.max(this.view.s, 1.1);
+        this.show(m, 'Famous place', () => this.onTravel?.(m));
+        this.draw();
+      });
+      row.append(b);
+    }
+  }
+
+  private outlines(id: string) {
+    if (this.blocks.has(id)) return this.blocks.get(id);
+    this.blocks.set(id, null);
+    inflate(mapUrl(`t_${id}.bin`)).then((buf) => {
+      const p = new Path2D();
+      for (const t of tilesIn(buf)) for (const b of t.buildings) {
+        for (let i = 0; i < b.pts.length; i += 2) if (i) p.lineTo(b.pts[i], b.pts[i + 1]); else p.moveTo(b.pts[i], b.pts[i + 1]);
+        p.closePath();
+      }
+      this.blocks.set(id, p);
+      if (this.blocks.size > 24) this.blocks.delete(this.blocks.keys().next().value!);
+      if (this.open) this.draw();
+    }, () => this.blocks.delete(id));
+    return null;
+  }
+
+  /** Land, water, streets and buildings, in world metres. `s` is pixels per metre; the box is what is in view. */
+  private ground(c: CanvasRenderingContext2D, s: number, box: [number, number, number, number], mini: boolean) {
+    const land = this.land!;
+    c.fillStyle = LAND;
+    c.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+    c.fillStyle = '#275a40';
+    c.fill(land.park);
+    c.fillStyle = '#b89d68';
+    c.fill(land.sand);
+    c.fillStyle = '#1f6076';
+    c.fill(land.sea);
+    c.fill(land.water);
+    const P = 1024;
+    if (s > 0.55 && !mini) {
+      c.fillStyle = '#34465f';
+      for (let x = Math.floor(box[0] / P); x <= Math.floor(box[2] / P); x++) for (let z = Math.floor(box[1] / P); z <= Math.floor(box[3] / P); z++) {
+        const id = `${x}_${z}`;
+        if (!this.geo!.meta.packs.includes(id)) continue;
+        const p = this.outlines(id);
+        if (p) c.fill(p);
+      }
+    }
+    c.lineCap = c.lineJoin = 'round';
+    for (let k = STYLE.length - 1; k >= 0; k--) {
+      const [color, from] = STYLE[k];
+      if (s < from) continue;
+      const wide = [15, 15, 12, 10, 8, 5.6, 5.6, 4.4, 4, 4.4, 3, 4][k];
+      c.strokeStyle = color;
+      c.lineWidth = Math.max(wide, (k <= Road.Primary ? 2.2 : k <= Road.Tertiary ? 1.3 : 0.7) / s);
+      c.stroke(this.roads[k]);
+    }
   }
 
   toggle(show = !this.open) {
@@ -232,14 +172,8 @@ export class CityMap {
     this.picked = null;
     document.body.classList.toggle('map-open', show);
     if (show) {
-      const w = this.canvas.clientWidth;
-      const h = this.canvas.clientHeight;
-      this.view.s = clamp(Math.min(w / 330, h / 300), 1.3, 6);
-      if (w < 700) this.centre();
-      else {
-        this.view.x = 25;
-        this.view.z = 0;
-      }
+      this.view.s = clamp(this.view.s, 0.35, 2);
+      this.centre();
       this.draw();
     }
   }
@@ -247,7 +181,7 @@ export class CityMap {
   setTarget(p: Pt | null, arrived = false) {
     this.target = p;
     this.path = [];
-    this.due = 0;
+    this.due = this.routeDue = 0;
     this.pop.hidden = true;
     this.onTarget?.(p, arrived);
     if (this.state) this.update(this.state, 1);
@@ -256,17 +190,24 @@ export class CityMap {
 
   /** Metres left along the route. */
   get left() {
-    return routeLength(this.path);
+    return length(this.path);
   }
 
   update(state: MapState, dt: number) {
     this.state = state;
     this.due -= dt;
     if (this.due > 0) return;
-    this.due = this.open ? 0.1 : 0.033;
+    this.due = this.open ? 0.12 : 0.033;
     if (this.target) {
-      if (Math.hypot(this.target.x - state.me.x, this.target.z - state.me.z) < 6) this.setTarget(null, true);
-      else this.path = route(state.me, this.target);
+      if (Math.hypot(this.target.x - state.me.x, this.target.z - state.me.z) < 14) this.setTarget(null, true);
+      else {
+        this.routeDue -= this.due || 0.033;
+        const at = this.path[0];
+        if (this.routeDue <= 0 || !at) {
+          this.path = this.streets!.route(state.me, this.target);
+          this.routeDue = 1.2;
+        } else this.path[0] = { x: state.me.x, z: state.me.z };
+      }
     }
     if (this.open) this.draw();
     else this.drawMini();
@@ -326,19 +267,53 @@ export class CityMap {
   }
 
   private drawMini() {
-    if (!this.base || !this.state || !this.mini.clientWidth) return;
+    if (!this.land || !this.state || !this.mini.clientWidth) return;
     const { c, w, h, d } = CityMap.size(this.mini);
     const { me, view, people, bike } = this.state;
-    const k = 1.75 * d;
+    const k = 0.92 * d;
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.fillStyle = LAND;
-    c.fillRect(0, 0, w, h);
     const cy = h * 0.6;
     c.translate(w / 2, cy);
     c.rotate(view - Math.PI); // the way you look is up
     c.scale(k, k);
     c.translate(-me.x, -me.z);
-    c.drawImage(this.base, -180, -220, 400, 440);
+    const R = w / k;
+    c.beginPath();
+    c.rect(me.x - R, me.z - R, R * 2, R * 2);
+    c.fillStyle = LAND;
+    c.fill();
+    const L = this.land;
+    c.fillStyle = '#275a40';
+    c.fill(L.park);
+    c.fillStyle = '#b89d68';
+    c.fill(L.sand);
+    c.fillStyle = '#1f6076';
+    c.fill(L.sea);
+    c.fill(L.water);
+    c.fillStyle = '#34465f';
+    c.beginPath();
+    for (const t of this.city!.loaded) {
+      if (t.x > me.x + R || t.x + 256 < me.x - R || t.z > me.z + R || t.z + 256 < me.z - R) continue;
+      for (const s of t.solids) {
+        if (s.minX > me.x + R || s.maxX < me.x - R || s.minZ > me.z + R || s.maxZ < me.z - R) continue;
+        const p = s.pts;
+        c.moveTo(p[0], p[1]);
+        for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]);
+      }
+    }
+    c.fill();
+    const st = this.streets!;
+    const byClass: number[][] = STYLE.map(() => []);
+    for (const e of st.within(me.x - R, me.z - R, me.x + R, me.z + R)) byClass[st.cls[e]].push(e);
+    c.lineCap = c.lineJoin = 'round';
+    for (let q = STYLE.length - 1; q >= 0; q--) {
+      if (!byClass[q].length) continue;
+      c.strokeStyle = STYLE[q][0];
+      c.lineWidth = Math.max(4.4, [15, 15, 12, 10, 8, 6, 6, 5, 4, 5, 4, 4][q]);
+      c.beginPath();
+      for (const e of byClass[q]) for (let i = st.first[e]; i < st.first[e + 1]; i++) if (i > st.first[e]) c.lineTo(st.px[i], st.pz[i]); else c.moveTo(st.px[i], st.pz[i]);
+      c.stroke();
+    }
     this.drawRoute(c, k / d);
     this.vehicles(c, k / d);
     const dot = (p: Pt, r: number, fill: string) => {
@@ -353,15 +328,16 @@ export class CityMap {
       c.stroke();
       c.fill();
     };
-    for (const p of people) dot(p, 3.6, p.met ? '#43d39a' : GOLD);
-    if (bike) dot(bike, 3.6, '#7cc7ff');
+    for (const m of this.geo!.meta.landmarks) if (Math.abs(m.x - me.x) < R && Math.abs(m.z - me.z) < R) dot(m, 4.4, '#f7efe0');
+    for (const p of people) if (Math.abs(p.x - me.x) < R && Math.abs(p.z - me.z) < R) dot(p, 3.6, p.met ? '#43d39a' : GOLD);
+    if (bike && Math.abs(bike.x - me.x) < R) dot(bike, 3.6, '#7cc7ff');
     if (this.target) dot(this.target, 5, '#ff5a4d');
     c.setTransform(1, 0, 0, 1, w / 2, cy);
     this.arrow(c, 9 * d, me.heading - view + Math.PI);
     // North mark on the rim.
     const a = view - Math.PI - Math.PI / 2;
-    const R = Math.min(w, h) / 2 - 11 * d;
-    c.setTransform(1, 0, 0, 1, w / 2 + Math.cos(a) * R, h / 2 + Math.sin(a) * R);
+    const rim = Math.min(w, h) / 2 - 11 * d;
+    c.setTransform(1, 0, 0, 1, w / 2 + Math.cos(a) * rim, h / 2 + Math.sin(a) * rim);
     c.fillStyle = INK;
     c.beginPath();
     c.arc(0, 0, 8 * d, 0, 7);
@@ -384,7 +360,7 @@ export class CityMap {
   }
 
   private draw() {
-    if (!this.colliders || !this.state) return;
+    if (!this.land || !this.state) return;
     const { c, w, h, d } = CityMap.size(this.canvas);
     const { me, people, bike } = this.state;
     const s = this.view.s;
@@ -392,7 +368,7 @@ export class CityMap {
     c.fillStyle = INK;
     c.fillRect(0, 0, w, h);
     c.setTransform(s * d, 0, 0, s * d, w / 2 - this.view.x * s * d, h / 2 - this.view.z * s * d);
-    drawCity(c, this.colliders, true);
+    this.ground(c, s * 1, [this.view.x - w / 2 / d / s, this.view.z - h / 2 / d / s, this.view.x + w / 2 / d / s, this.view.z + h / 2 / d / s], false);
     this.drawRoute(c, s);
     this.vehicles(c, s);
     c.setTransform(d, 0, 0, d, 0, 0);
@@ -409,26 +385,17 @@ export class CityMap {
       c.fillText(t, x, y);
       c.letterSpacing = '0px';
     };
-    for (const q of DISTRICTS) {
+    const W = w / d;
+    const H = h / d;
+    const seen = (p: { x: number; y: number }, m = 40) => p.x > -m && p.y > -m && p.x < W + m && p.y < H + m;
+    if (s < 1.3) for (const q of this.geo!.neighbourhoods) {
       const p = this.toScreen(q);
-      c.globalAlpha = 0.6;
-      label(q.name, p.x, p.y, clamp(s * 5, 12, 26), '#dbe6f7', 800, '3px');
+      if (!seen(p)) continue;
+      c.globalAlpha = 0.75;
+      label(q.name, p.x, p.y, clamp(9 + s * 9, 10.5, 17), '#dbe6f7', 700, '0.6px');
       c.globalAlpha = 1;
     }
-    if (s > 2.6) {
-      NS.forEach((n, i) => {
-        const p = this.toScreen({ x: roadCenter(i), z: roadCenter(1) + CELL / 2 + (i % 2) * CELL * 3 });
-        c.save();
-        c.translate(p.x, p.y);
-        c.rotate(-Math.PI / 2);
-        label(n, 0, 0, 11, '#c3d0e4');
-        c.restore();
-      });
-      EW.forEach((n, i) => {
-        const p = this.toScreen({ x: roadCenter(1) + CELL / 2 + (i % 2) * CELL * 3, z: roadCenter(i) });
-        label(n, p.x, p.y, 11, '#c3d0e4');
-      });
-    }
+    if (s > 0.8) this.streetNames(c, seen, s);
     const badge = (p: { x: number; y: number }, r: number, fill: string, text: string, size: number) => {
       c.beginPath();
       c.arc(p.x, p.y, r, 0, 7);
@@ -446,16 +413,17 @@ export class CityMap {
       c.fillStyle = INK;
       c.fillText(text, p.x, p.y + 0.5);
     };
-    for (const q of PLACES) {
+    for (const q of this.geo!.meta.landmarks) {
       const p = this.toScreen(q);
-      badge(p, 14, '#f7efe0', q.icon, 14);
-      if (s > 2) label(q.name, p.x, p.y + 24, 11.5, '#fff', 700);
+      if (!seen(p)) continue;
+      badge(p, s < 0.2 ? 10 : 14, '#f7efe0', q.icon, s < 0.2 ? 10 : 14);
+      if (s > 0.42) label(q.name, p.x, p.y + 24, 11.5, '#fff', 700);
     }
     if (bike) badge(this.toScreen(bike), 12, '#7cc7ff', '🚲', 12);
     for (const q of people) {
       const p = this.toScreen(q);
       badge(p, 11, q.met ? '#43d39a' : GOLD, q.name[0], 12);
-      if (s > 3.4) label(q.name, p.x, p.y + 20, 11, '#fff');
+      if (s > 1.4) label(q.name, p.x, p.y + 20, 11, '#fff');
     }
     if (this.target) {
       const p = this.toScreen(this.target);
@@ -484,7 +452,7 @@ export class CityMap {
     c.restore();
     const left = document.getElementById('map-route')!;
     left.hidden = !this.target;
-    if (this.target) left.querySelector('b')!.textContent = `${Math.round(this.left)} m`;
+    if (this.target) left.querySelector('b')!.textContent = distance(this.left);
     if (this.picked && !this.pop.hidden) this.placePop();
   }
 
@@ -497,11 +465,62 @@ export class CityMap {
 
   private zoom(f: number, x = this.canvas.clientWidth / 2, y = this.canvas.clientHeight / 2) {
     const a = this.toWorld(x, y);
-    this.view.s = clamp(this.view.s * f, 1.1, 14);
+    this.view.s = clamp(this.view.s * f, 0.045, 7);
     const b = this.toWorld(x, y);
-    this.view.x = clamp(this.view.x + a.x - b.x, -190, 240);
-    this.view.z = clamp(this.view.z + a.z - b.z, -230, 230);
+    this.view.x = this.bound(this.view.x + a.x - b.x, 0);
+    this.view.z = this.bound(this.view.z + a.z - b.z, 1);
     this.draw();
+  }
+
+  private bound(v: number, axis: 0 | 1) {
+    const b = this.geo!.meta.bounds;
+    return clamp(v, b[axis], b[axis + 2]);
+  }
+
+  private streetNames(c: CanvasRenderingContext2D, seen: (p: { x: number; y: number }) => boolean, s: number) {
+    const st = this.streets!;
+    const a = this.toWorld(0, 0);
+    const b = this.toWorld(this.canvas.clientWidth, this.canvas.clientHeight);
+    const put: Array<{ x: number; y: number; n: number }> = [];
+    const list = [...st.within(a.x, a.z, b.x, b.z)].filter((e) => st.name[e] && st.length[e] * s > 46 && (s > 1.8 || st.cls[e] <= Road.Tertiary)).sort((p, q) => st.cls[p] - st.cls[q] || st.length[q] - st.length[p]);
+    const m = { x: 0, z: 0, dx: 0, dz: 0 };
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineJoin = 'round';
+    for (const e of list) {
+      if (put.length > 70) break;
+      st.sample(e * 2, st.length[e] / 2, m);
+      const p = this.toScreen(m);
+      const n = st.name[e];
+      if (!seen(p) || put.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < (q.n === n ? 260 : 44))) continue;
+      put.push({ ...p, n });
+      let t = Math.atan2(m.dz, m.dx);
+      if (Math.abs(t) > Math.PI / 2) t += Math.PI;
+      c.save();
+      c.translate(p.x, p.y);
+      c.rotate(t);
+      c.font = `600 ${st.cls[e] <= Road.Secondary ? 12 : 10.5}px ${FONT}`;
+      c.lineWidth = 3.2;
+      c.strokeStyle = 'rgba(11,21,36,0.85)';
+      c.strokeText(this.geo!.meta.names[n], 0, 0);
+      c.fillStyle = '#dfe7f4';
+      c.fillText(this.geo!.meta.names[n], 0, 0);
+      c.restore();
+    }
+  }
+
+  /** Name card over a spot on the map. */
+  private show(at: Pt & { name: string }, note: string, go: () => void) {
+    this.picked = at;
+    this.pop.querySelector('b')!.textContent = at.name;
+    this.pop.querySelector('span')!.textContent = note;
+    (this.pop.querySelector('[data-do=go]') as HTMLButtonElement).onclick = () => {
+      this.toggle(false);
+      go();
+    };
+    (this.pop.querySelector('[data-do=route]') as HTMLButtonElement).onclick = () => this.setTarget({ x: at.x, z: at.z });
+    this.pop.hidden = false;
+    this.placePop();
   }
 
   private placePop() {
@@ -514,26 +533,15 @@ export class CityMap {
   private pick(x: number, y: number) {
     const near = <T extends Pt>(list: T[], r: number) => list.map((q) => ({ q, d: Math.hypot(this.toScreen(q).x - x, this.toScreen(q).y - y) })).filter((e) => e.d < r).sort((a, b) => a.d - b.d)[0]?.q;
     const person = near(this.state!.people, 20);
-    if (person) {
-      this.picked = person;
-      this.pop.querySelector('b')!.textContent = person.name;
-      this.pop.querySelector('span')!.textContent = person.role;
-      (this.pop.querySelector('[data-do=go]') as HTMLButtonElement).onclick = () => {
-        this.toggle(false);
-        this.onVisit?.(person.id);
-      };
-      (this.pop.querySelector('[data-do=route]') as HTMLButtonElement).onclick = () => this.setTarget({ x: person.x, z: person.z });
-      this.pop.hidden = false;
-      this.placePop();
-      return;
-    }
+    if (person) return this.show(person, person.role, () => this.onVisit?.(person.id));
+    const place = near(this.geo!.meta.landmarks, 22);
+    if (place) return this.show(place, 'Famous place', () => this.onTravel?.(place));
     if (!this.pop.hidden) {
       this.pop.hidden = true;
       return;
     }
-    const place = near(PLACES, 22);
-    const p = place ?? this.toWorld(x, y);
-    this.setTarget({ x: clamp(p.x, CITY_MIN, WATERLINE_X - 8), z: clamp(p.z, -BEACH_HALF_Z + 8, BEACH_HALF_Z - 8) });
+    const p = this.toWorld(x, y);
+    this.setTarget({ x: Math.min(this.bound(p.x, 0), this.geo!.coast(p.z) - 6), z: this.bound(p.z, 1) });
   }
 
   private gestures() {
@@ -564,8 +572,8 @@ export class CityMap {
       pts.set(e.pointerId, q);
       moved += Math.abs(dx) + Math.abs(dy);
       const n = pts.size;
-      this.view.x = clamp(this.view.x - dx / this.view.s / n, -190, 240);
-      this.view.z = clamp(this.view.z - dy / this.view.s / n, -230, 230);
+      this.view.x = this.bound(this.view.x - dx / this.view.s / n, 0);
+      this.view.z = this.bound(this.view.z - dy / this.view.s / n, 1);
       if (n === 2) {
         const [a, b] = [...pts.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);

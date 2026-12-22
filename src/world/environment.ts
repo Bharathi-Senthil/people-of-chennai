@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import { BEACH_HALF_Z, COLORS, WATERLINE_X } from '../config';
+import { COLORS } from '../config';
+import type { MapMeta } from './geo';
 
 /** Direction towards the sun: mid-morning over the Bay of Bengal. */
 export const SUN_OFFSET = new THREE.Vector3(70, 86, 35);
@@ -85,8 +86,8 @@ export function createLights(scene: THREE.Scene, mapSize = 2048) {
   sun.castShadow = true;
   sun.shadow.mapSize.set(mapSize, mapSize);
   const s = sun.shadow.camera;
-  s.left = s.bottom = -60;
-  s.right = s.top = 60;
+  s.left = s.bottom = -70;
+  s.right = s.top = 70;
   s.near = 1;
   s.far = 260;
   sun.shadow.bias = -0.0005;
@@ -117,9 +118,17 @@ export function createLights(scene: THREE.Scene, mapSize = 2048) {
 /** Shared by the sea's vertex waves and its shading. */
 const WAVES = /* glsl */ `
   uniform float uTime;
+  uniform highp sampler2D uCoast;
+  uniform vec3 uCoastAt; // first z, step, count
+  /** Where the sea begins at this latitude: the real shoreline. */
+  float coast(float z) {
+    float t = clamp((z - uCoastAt.x) / uCoastAt.y, 0.0, uCoastAt.z - 1.001);
+    int i = int(t);
+    return mix(texelFetch(uCoast, ivec2(i, 0), 0).r, texelFetch(uCoast, ivec2(i + 1, 0), 0).r, fract(t));
+  }
   // Long swells rolling in from the east, flattening as they reach the sand. Returns height and slope.
   vec3 swell(vec2 p) {
-    float calm = smoothstep(${(WATERLINE_X - 14).toFixed(1)}, ${(WATERLINE_X + 60).toFixed(1)}, p.x);
+    float calm = smoothstep(-9.0, 65.0, p.x - coast(p.y));
     vec3 r = vec3(0.0);
     vec4 w[4];
     w[0] = vec4(0.085, 0.018, 0.75, 0.26);
@@ -139,18 +148,24 @@ export class Sea {
   readonly group = new THREE.Group();
   private time = { value: 0 };
 
-  constructor() {
-    const w = 900;
-    const geo = new THREE.PlaneGeometry(w, BEACH_HALF_Z * 2 + 900, 150, 150).rotateX(-Math.PI / 2);
-    // Denser towards the shore, where the waves can be seen.
+  private sea: THREE.Mesh;
+
+  constructor(private coast: MapMeta['coast']) {
+    // Fine near the shore in front of the viewer, coarse towards the horizon.
+    const geo = new THREE.PlaneGeometry(2, 2, 170, 170).rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) pos.setX(i, WATERLINE_X - 16 + ((pos.getX(i) + w / 2) / w) ** 2 * w);
+    const bend = (t: number, small: number, big: number) => Math.sign(t) * (Math.abs(t) * small + Math.abs(t) ** 3 * big);
+    for (let i = 0; i < pos.count; i++) pos.setXYZ(i, bend(pos.getX(i), 260, pos.getX(i) < 0 ? 900 : 4200), 0, bend(pos.getZ(i), 300, 5200));
+    const line = new THREE.DataTexture(new Float32Array(coast.x), coast.x.length, 1, THREE.RedFormat, THREE.FloatType);
+    line.needsUpdate = true;
     const mat = new THREE.MeshStandardMaterial({ color: '#0d4a55', roughness: 0.12, metalness: 0.0, transparent: true, envMapIntensity: 1.15 });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
+      shader.uniforms.uCoast = { value: line };
+      shader.uniforms.uCoastAt = { value: new THREE.Vector3(coast.z0, coast.step, coast.x.length) };
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vSea;\n${WAVES}`)
-        .replace('#include <begin_vertex>', 'vec3 transformed = position;\nvec3 sw = swell(position.xz);\ntransformed.y += sw.x;\nvSea = transformed;');
+        .replace('#include <begin_vertex>', 'vec3 transformed = position;\nvSea = (modelMatrix * vec4(position, 1.0)).xyz;\nfloat lift = swell(vSea.xz).x;\ntransformed.y += lift;\nvSea.y += lift;');
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
@@ -169,7 +184,7 @@ export class Sea {
         .replace(
           '#include <map_fragment>',
           /* glsl */ `
-          float off = vSea.x - ${(WATERLINE_X - 5).toFixed(1)};
+          float off = vSea.x - coast(vSea.z);
           // The water's edge slides up and down the sand, uneven along the beach.
           float edge = sin(uTime * 0.45 + sin(vSea.z * 0.03) * 1.6) * 2.4 + (fbm(vec2(vSea.z * 0.16, uTime * 0.05)) - 0.5) * 5.0;
           float d = off - edge;
@@ -203,7 +218,7 @@ export class Sea {
           }`,
         );
     };
-    const sea = new THREE.Mesh(geo, mat);
+    const sea = (this.sea = new THREE.Mesh(geo, mat));
     sea.receiveShadow = true;
     sea.name = 'sea';
     sea.renderOrder = 1;
@@ -211,7 +226,12 @@ export class Sea {
     this.group.add(sea);
   }
 
-  update(t: number) {
+  update(t: number, x: number, z: number) {
     this.time.value = t;
+    // The mesh follows the viewer along the coast; the waves stay put in the world.
+    const c = this.coast;
+    const i = Math.min(c.x.length - 1, Math.max(0, Math.round((z - c.z0) / c.step)));
+    this.sea.position.set(Math.round(c.x[i] / 8) * 8 + 40, 0, Math.round(z / 8) * 8);
+    this.sea.visible = c.x[i] - x < 2600;
   }
 }

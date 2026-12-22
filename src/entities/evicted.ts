@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CELL, CITY_MIN, ROAD } from '../config';
 import type { Colliders } from '../world/colliders';
-import { groundHeight } from '../world/districts';
+import { terrain } from '../world/terrain';
 import type { Human } from './humans';
 
 const LINES = (v: string) => ['Dei! Enna panra?', `Ayyo! En ${v}!`, 'Hello boss, that is mine!', 'Meter podunga first!', `Bring the ${v} back, okay va?`];
@@ -16,19 +15,13 @@ export class Evicted {
   private goal: THREE.Vector2;
   private bubble: CSS2DObject;
 
-  constructor(private human: Human, x: number, z: number, vehicle: string, private colliders: Colliders) {
+  constructor(private human: Human, x: number, z: number, aside: { x: number; z: number }, vehicle: string, private colliders: Colliders) {
     this.root = human.root;
     const p = this.root.position;
-    p.set(x, groundHeight(x, z), z);
+    p.set(x, terrain.height(x, z), z);
     this.heading = 0;
-    // The pavement of the nearest block.
-    const near = (v: number) => {
-      const local = (((v - CITY_MIN) % CELL) + CELL) % CELL;
-      return local < ROAD / 2 ? v - local - 1.4 : local < ROAD ? v - local + ROAD + 1.4 : v;
-    };
-    const gx = near(x);
-    const gz = near(z);
-    this.goal = Math.abs(gx - x) > 0.1 && (Math.abs(gx - x) < Math.abs(gz - z) || gz === z) ? new THREE.Vector2(gx, z) : new THREE.Vector2(x, gz);
+    // Off the road: straight away from the vehicle, where they got out.
+    this.goal = new THREE.Vector2(x + aside.x * 3.5, z + aside.z * 3.5);
     const el = document.createElement('div');
     const say = document.createElement('div');
     say.className = 'tag say';
@@ -62,7 +55,7 @@ export class Evicted {
     p.x += Math.sin(this.heading) * this.speed * dt;
     p.z += Math.cos(this.heading) * this.speed * dt;
     this.colliders.resolve(p, 0.3);
-    p.y = THREE.MathUtils.damp(p.y, groundHeight(p.x, p.z), 14, dt);
+    p.y = THREE.MathUtils.damp(p.y, terrain.height(p.x, p.z), 14, dt);
     this.root.rotation.y = this.heading;
     this.human.setDetail(camera.position.distanceTo(p));
     this.human.update(dt, this.speed);

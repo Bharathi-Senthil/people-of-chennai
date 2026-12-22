@@ -372,7 +372,7 @@ body[data-state='play'] .play-only {
 #nav {
   position: absolute;
   left: var(--edge);
-  bottom: max(20px, env(safe-area-inset-bottom));
+  bottom: max(26px, env(safe-area-inset-bottom));
 }
 #minimap {
   display: block;
@@ -596,6 +596,89 @@ body[data-state='play'] .play-only {
   display: grid;
   gap: 10px;
 }
+#map-places {
+  position: absolute;
+  left: max(24px, env(safe-area-inset-left));
+  right: 80px;
+  top: 106px;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 8px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, #000 92%, transparent);
+}
+#map-places button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 1.1em;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+#map-places button:hover {
+  background: rgba(30, 46, 74, 0.92);
+}
+#osm {
+  margin-left: auto;
+  padding: 0.3em 0.8em;
+  border-radius: 999px;
+  background: rgba(13, 22, 38, 0.7);
+  color: var(--soft);
+  font-size: 0.72rem;
+  pointer-events: auto;
+}
+#nav > small {
+  position: absolute;
+  left: 0;
+  width: 176px;
+  bottom: -15px;
+  text-align: center;
+  font-size: 0.6rem;
+  opacity: 0.75;
+  text-shadow: 0 1px 4px rgba(5, 10, 20, 0.9);
+}
+body.touch #nav > small {
+  width: 112px;
+}
+#about a {
+  color: var(--marigold);
+}
+#veil {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  background: rgba(10, 17, 30, 0.94);
+  font-size: 1.15rem;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+#veil.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+#veil i {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--marigold);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 #map footer {
   position: absolute;
   left: max(18px, env(safe-area-inset-left));

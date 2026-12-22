@@ -1,120 +1,134 @@
 import * as THREE from 'three';
-import { CITY_MAX, GRID, WATERLINE_X, blockBounds } from '../config';
 import { Rng } from '../core/rng';
 import { SKIN } from '../data/people';
-import { blockKind, groundHeight } from '../world/districts';
+import type { Colliders } from '../world/colliders';
+import { Road, type Streets } from '../world/streets';
+import { terrain } from '../world/terrain';
 import { MODELS, type Gait, type Human, type HumanLibrary, type ModelId } from './humans';
-
-/** Distance from the kerb that walkers keep: between the tree line and where profile people stand. */
-const LANE = 1.5;
 
 /** Cloth dyes seen on any Chennai street. */
 const TOPS = ['#A3123A', '#0F6B5C', '#D9961A', '#2B4C9B', '#7B2C8F', '#C2477A', '#2F7D3B', '#B5522B', '#E6DFCF', '#3A3F47', '#5FA3B8'];
 const BOTTOMS = ['#1E5B3A', '#7A1636', '#C08A1E', '#28304A', '#6B4A2E'];
+const NEAR = 38;
+const FAR = 120;
 
 interface Walker {
   human: Human;
-  path: THREE.Vector2[];
-  /** Cumulative distance at each path corner; the last entry is the loop length. */
-  marks: number[];
+  /** Directed edge, distance along it and which side of the street (+1 left, -1 right). */
+  d: number;
   s: number;
-  dir: 1 | -1;
+  side: number;
   speed: number;
   current: number;
   /** Frame offset for reduced-rate animation when far away. */
   phase: number;
   pending: number;
+  stuck: number;
 }
 
-/** Background people strolling around blocks and along the beach. They aren't clickable. */
+/** Background people walking the real streets around you. They aren't clickable. */
 export class Pedestrians {
   readonly group = new THREE.Group();
   private walkers: Walker[] = [];
   private frame = 0;
-
-  /** Models this module will ask the library for. */
+  private rng: Rng;
   static readonly models: readonly ModelId[] = MODELS;
 
-  constructor(lib: HumanLibrary, seed: number, crowd: number, avoid: Array<[number, number]> = []) {
-    const rng = new Rng(seed);
+  constructor(lib: HumanLibrary, seed: number, crowd: number, private streets: Streets, private colliders: Colliders) {
+    const rng = (this.rng = new Rng(seed));
     this.group.name = 'pedestrians';
-    const blocks: Array<[number, number]> = [];
-    for (let bx = 0; bx < GRID; bx++) {
-      for (let bz = 0; bz < GRID; bz++) {
-        const kind = blockKind(bx, bz);
-        if (kind === 'temple' || kind === 'tank') continue;
-        if (avoid.some(([x, z]) => x === bx && z === bz)) continue;
-        blocks.push([bx, bz]);
-      }
-    }
-    // Shuffle and take a handful of blocks.
-    for (let i = blocks.length - 1; i > 0; i--) {
-      const j = rng.int(0, i);
-      [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
-    }
-    for (const [bx, bz] of blocks.slice(0, crowd)) {
-      const b = blockBounds(bx, bz);
-      const path = [
-        new THREE.Vector2(b.minX + LANE, b.minZ + LANE),
-        new THREE.Vector2(b.maxX - LANE, b.minZ + LANE),
-        new THREE.Vector2(b.maxX - LANE, b.maxZ - LANE),
-        new THREE.Vector2(b.minX + LANE, b.maxZ - LANE),
-      ];
-      this.add(lib, rng, path);
-    }
-    // Evening-walk crowd on the sand, strolling up and down the shore.
-    for (let i = 0; i < Math.ceil(crowd / 3); i++) {
-      const x = rng.range(CITY_MAX + 12, WATERLINE_X - 10);
-      const z0 = rng.range(-170, 0);
-      this.add(lib, rng, [new THREE.Vector2(x, z0), new THREE.Vector2(x + rng.range(-3, 3), z0 + rng.range(80, 160))]);
+    for (let i = 0; i < crowd; i++) {
+      const human = lib.create({ model: rng.pick(MODELS), skin: rng.pick(SKIN), top: rng.pick(TOPS), bottom: rng.pick(BOTTOMS) });
+      human.gait = rng.pick<Gait>(['Walk', 'Walk', 'Walk', 'Pockets', 'Phone']);
+      const speed = rng.range(0.9, 1.35);
+      this.walkers.push({ human, d: -1, s: 0, side: 1, speed, current: speed, phase: i % 4, pending: 0, stuck: 0 });
+      this.group.add(human.root);
+      human.root.visible = false;
     }
   }
 
-  private add(lib: HumanLibrary, rng: Rng, path: THREE.Vector2[]) {
-    const human = lib.create({ model: rng.pick(MODELS), skin: rng.pick(SKIN), top: rng.pick(TOPS), bottom: rng.pick(BOTTOMS) });
-    human.gait = rng.pick<Gait>(['Walk', 'Walk', 'Walk', 'Pockets', 'Phone']);
-    const marks = [0];
-    for (let i = 0; i < path.length; i++) marks.push(marks[i] + path[i].distanceTo(path[(i + 1) % path.length]));
-    const speed = rng.range(0.9, 1.35);
-    this.walkers.push({ human, path, marks, s: rng.range(0, marks[marks.length - 1]), dir: rng.chance(0.5) ? 1 : -1, speed, current: speed, phase: this.walkers.length % 4, pending: 0 });
-    this.group.add(human.root);
+  private p = { x: 0, z: 0, dx: 0, dz: 0 };
+
+  /** The line someone keeps to: the footpath where there is one, else the edge of the street. */
+  private lane(w: Walker, s: number) {
+    const e = w.d >> 1;
+    this.streets.sample(w.d, s, this.p);
+    const width = this.streets.width[e];
+    const c = this.streets.cls[e];
+    const off = (width / 2 + (c <= Road.Tertiary ? 1.35 : c <= Road.Unclassified ? 0.45 : -0.5)) * w.side;
+    this.p.x += this.p.dz * off;
+    this.p.z -= this.p.dx * off;
+    return this.p;
   }
 
-  private pointAt(w: Walker, s: number, out: THREE.Vector2) {
-    const len = w.marks[w.marks.length - 1];
-    s = ((s % len) + len) % len;
-    let i = 0;
-    while (s > w.marks[i + 1]) i++;
-    const a = w.path[i];
-    const b = w.path[(i + 1) % w.path.length];
-    const t = (s - w.marks[i]) / (w.marks[i + 1] - w.marks[i] || 1);
-    return out.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+  scatter(x: number, z: number) {
+    for (const w of this.walkers) this.spawn(w, x, z, 7);
   }
 
-  update(dt: number, player: THREE.Vector3 | null, camera: THREE.Camera) {
+  private spawn(w: Walker, x: number, z: number, near = NEAR) {
+    const st = this.streets;
+    const edges = [...st.within(x - FAR, z - FAR, x + FAR, z + FAR)].filter((e) => st.cls[e] >= Road.Primary && st.length[e] > 8);
+    for (let k = 0; k < 14 && edges.length; k++) {
+      const e = this.rng.pick(edges);
+      w.d = e * 2 + (this.rng.chance(0.5) ? 1 : 0);
+      w.side = this.rng.chance(0.5) ? 1 : -1;
+      w.s = this.rng.next() * st.length[e];
+      const p = this.lane(w, w.s);
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < near || d > FAR || !terrain.open(p.x, p.z) || this.colliders.blocked(p.x, p.z, 0.3)) continue;
+      w.human.root.position.set(p.x, terrain.height(p.x, p.z), p.z);
+      w.human.root.rotation.y = Math.atan2(p.dx, p.dz);
+      w.human.root.visible = true;
+      w.stuck = 0;
+      return;
+    }
+    w.d = -1;
+    w.human.root.visible = false;
+  }
+
+  update(dt: number, player: THREE.Vector3 | null, camera: THREE.Camera, at: { x: number; z: number }) {
     this.frame++;
-    const p = new THREE.Vector2();
-    const ahead = new THREE.Vector2();
+    const st = this.streets;
     for (const w of this.walkers) {
-      // Stop politely if the player is in the way.
-      this.pointAt(w, w.s + w.dir * 1.2, ahead);
-      const blocked = player && (ahead.x - player.x) ** 2 + (ahead.y - player.z) ** 2 < 1.1;
-      w.current = THREE.MathUtils.damp(w.current, blocked ? 0 : w.speed, 6, dt);
-      w.s += w.dir * w.current * dt;
-      this.pointAt(w, w.s, p);
-      this.pointAt(w, w.s + w.dir * 0.6, ahead);
       const root = w.human.root;
-      root.position.set(p.x, groundHeight(p.x, p.y), p.y);
-      const want = Math.atan2(ahead.x - p.x, ahead.y - p.y);
-      root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 4));
+      const pos = root.position;
+      if (w.d < 0 || Math.hypot(pos.x - at.x, pos.z - at.z) > FAR + 25 || w.stuck > 2.5) {
+        this.spawn(w, at.x, at.z);
+        continue;
+      }
+      // Walk towards a point a little way along the path; corners round themselves.
+      const goal = this.lane(w, w.s + 1.3);
+      const want = Math.atan2(goal.x - pos.x, goal.z - pos.z);
+      root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 5));
+      const blocked = player && (pos.x + Math.sin(root.rotation.y) * 0.9 - player.x) ** 2 + (pos.z + Math.cos(root.rotation.y) * 0.9 - player.z) ** 2 < 0.8;
+      w.current = THREE.MathUtils.damp(w.current, blocked ? 0 : w.speed, 6, dt);
+      const step = w.current * dt;
+      const [x0, z0] = [pos.x, pos.z];
+      pos.x += Math.sin(root.rotation.y) * step;
+      pos.z += Math.cos(root.rotation.y) * step;
+      this.colliders.resolve(pos, 0.28);
+      const moved = Math.hypot(pos.x - x0, pos.z - z0);
+      w.stuck = !blocked && step > 0 && moved < step * 0.4 ? w.stuck + dt : Math.max(0, w.stuck - dt);
+      if (Math.hypot(goal.x - pos.x, goal.z - pos.z) < 3) w.s += step;
+      if (w.s > st.length[w.d >> 1]) {
+        const options = st.out[st.end(w.d)].filter((d) => d >> 1 !== w.d >> 1 && st.cls[d >> 1] >= Road.Primary);
+        const rest = w.s - st.length[w.d >> 1];
+        if (options.length) {
+          w.d = this.rng.pick(options);
+          w.s = rest;
+        } else {
+          w.d ^= 1;
+          w.side *= -1;
+          w.s = 0;
+        }
+      }
+      pos.y = THREE.MathUtils.damp(pos.y, terrain.height(pos.x, pos.z), 12, dt);
 
-      // Far-away walkers animate at a lower rate; nobody can tell from 100 m.
-      const cd = root.position.distanceTo(camera.position);
+      // Far-away walkers animate at a lower rate; nobody can tell from there.
+      const cd = pos.distanceTo(camera.position);
       w.human.setDetail(cd);
-      root.visible = cd < 220;
-      const far = cd > 60;
       w.pending += dt;
-      if (!far || (this.frame + w.phase) % (cd > 120 ? 4 : 2) === 0) {
+      if (cd < 45 || (this.frame + w.phase) % (cd > 90 ? 4 : 2) === 0) {
         w.human.update(w.pending, w.current);
         w.pending = 0;
       }

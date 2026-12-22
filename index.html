@@ -51,6 +51,7 @@
       <div id="nav">
         <canvas id="minimap" aria-label="Map. Open the full map" role="button" tabindex="0"></canvas>
         <kbd>M</kbd>
+        <small>© OpenStreetMap</small>
         <div id="guide" hidden><i></i><span></span></div>
       </div>
 
@@ -92,9 +93,12 @@
       <button type="button" class="btn" id="help-ok">Got it</button>
     </section>
 
+    <div id="veil" role="status"><i></i><span></span></div>
+
     <section id="map" hidden>
       <canvas></canvas>
-      <header><h2>Chennai</h2><p>Tap a place for directions, or a person to visit them.</p></header>
+      <header><h2>Chennai</h2><p>Tap anywhere for directions, or pick a famous place.</p></header>
+      <div id="map-places"></div>
       <button type="button" class="close icon" aria-label="Close map">×</button>
       <div class="map-tools">
         <button type="button" class="icon" id="map-in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
@@ -104,6 +108,7 @@
       <div id="map-pop" hidden><b></b><span></span><div><button type="button" data-do="route">Directions</button><button type="button" data-do="go">Go now</button></div></div>
       <footer>
         <ul><li style="--c: #ffb02e">To meet</li><li style="--c: #43d39a">Met</li><li style="--c: #7cc7ff">Your cycle</li><li style="--c: #ffd02e">Auto</li></ul>
+        <a id="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
         <div id="map-route" hidden><span><b>0 m</b> to go</span><button type="button" id="map-clear">Clear</button></div>
       </footer>
     </section>
@@ -131,7 +136,7 @@
       <h2>About</h2>
       <p>People of Chennai is a small Chennai to walk, cycle and drive through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
       <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
-      <p class="muted">Built with open assets: MakeHuman people, 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
+      <p class="muted">Streets, buildings and coastline are the real ones: map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Overture Maps Foundation (ODbL). Heights are estimated where the map has none. Also built with: MakeHuman people, 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
       <form method="dialog"><button class="btn">Back to the city</button></form>
     </dialog>
 
