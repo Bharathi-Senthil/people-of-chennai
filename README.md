@@ -1,12 +1,13 @@
 # People of Chennai
 
-A stylised, walkable 3D Chennai in the browser. Stroll from the Mylapore temple
+A 3D Chennai to walk and cycle through in the browser. Stroll from the Mylapore temple
 to Marina Beach and meet the designers, developers and makers who build the
 city: walk up to someone, read what they're working on, and say vanakkam.
 
 Inspired by [People of Bengaluru](https://peopleofbengaluru.com). See
 [`docs/reference/peopleofbengaluru.com.md`](docs/reference/peopleofbengaluru.com.md)
-for what we learnt from it and how each idea maps to our own version.
+for what we learnt from it and how each idea maps to our own version. Lighting, motion and
+the bicycle took cues from BikeNYC: [`docs/reference/bikenyc.netlify.app.md`](docs/reference/bikenyc.netlify.app.md).
 
 > All profiles in `src/data/people.ts` are **sample data** (invented names,
 > companies and placeholder links) until real people opt in.
@@ -25,6 +26,10 @@ zoom, **click** the ground to walk there, **click a person** or press **E** near
 them to open their card, **Esc** to close. The "Met" chip (top right) lists
 everyone and can take you to them.
 
+**Cycling:** press **F** beside the bicycle (it waits where you arrive). **W** pedals, **S** brakes, **A/D** steer,
+**Shift** sprints, **V** switches between the chase and handlebar views, **F** gets off. On touch screens use the
+**Ride**, **View** buttons and the thumb-stick: up to pedal, sideways to steer, back to brake.
+
 On phones and tablets: put your left thumb anywhere in the bottom-left corner
 and a **thumb-stick** appears under it. Push a little to stroll, further to walk,
 all the way to the rim to **run**. **Drag** anywhere else to look, **pinch** to
@@ -40,46 +45,57 @@ Buildings are painted-plaster walk-ups with grilled windows, sunshades,
 balconies (railings, washing, pot plants), shops with signboards and awnings,
 AC units and rooftop water tanks; OMR has glass towers with fins. Trees are
 rain trees, neem, gulmohar and konrai built from leaf cards, plus coconut palms.
-All of it is drawn in code: the textures are painted on canvases at load.
-People are rigged, animated low-poly humans (CC0, by Quaternius; see
-[CREDITS.md](CREDITS.md)) that idle, walk, run and wave, with clip speed matched
-to movement speed. Pedestrians stroll the sidewalks and the beach.
+Window, sign and railing textures are painted on canvases at load; walls, roads, sand, grass, bark and leaves
+use CC0 scans laid over the geometry in world space (`world/surfaces.ts`).
+
+Light comes from one sun and a photographed sky. `core/post.ts` finishes each frame (contact shading, bloom, speed
+blur, film curve), and its `Pacer` lowers resolution, then effects, when a device can't keep up. Add `?quality=0`,
+`1` or `2` to the address to fix the level.
+
+People are MakeHuman bodies moved by recorded human motion; idle, walk and run blend by speed, and steps advance
+with distance so feet don't slide. Traffic follows a car-following model with signals. See [CREDITS.md](CREDITS.md).
 
 ```
 src/
   main.ts, app.ts          bootstrap; loader stages, intro → play, interaction
   config.ts                world grid, palette, seed
-  core/                    seeded RNG, input + third-person camera, GPU check
+  core/                    seeded RNG, input + third-person camera, GPU check, post-processing + frame pacing
   world/
     city.ts                roads, blocks, parks, street furniture, beach, skyline
     buildings.ts           walk-up houses (balconies, shops, terraces) and glass towers
     nature.ts              street-tree species, palms, shrubs, benches
     landmarks.ts           gopuram + temple, temple tank, lighthouse, kaapi stall
-    environment.ts         sky dome, sun/hemisphere light, animated sea
+    environment.ts         photo sky, sun + image-based light, haze, sea
+    surfaces.ts            scanned surfaces projected in world space
+    signals.ts             traffic signals
     builder.ts             MeshBuilder: merges primitives per material
-    materials.ts           canvas textures (facades, shops, signs, rails, paving, asphalt,
-                           leaves, fronds) and the facade/foliage shader tweaks
+    materials.ts           material list, canvas textures (facades, shops, signs, rails, fronds)
+                           and the facade/foliage shader tweaks
     districts.ts           Mylapore / T. Nagar / OMR / Beach Road, ground height
     colliders.ts, spots.ts walkable-space rects; where people stand
-  entities/                humans (rigged GLB people), player, NPCs, pedestrians, traffic, cows
+  entities/                humans, player, NPCs, pedestrians, bicycle, seat + ik (posing riders),
+                           vehicles (models), traffic (driving), cows
   data/people.ts           Person schema + sample profiles
   ui/ui.ts                 hero, loader, HUD, profile card, directory
   ui/joystick.ts           floating thumb-stick for touch screens
 ```
 
-### People models
+### Rebuilding the people
 
-`public/models/people/` holds one GLB per outfit (mesh + skin) and one shared
-animation GLB per body type (`m-anims.glb`, `w-anims.glb`), about 2.6 MB in all.
-To rebuild them, download the glTF "Individual Characters" from the Quaternius
-packs into `<dir>/m/` and `<dir>/w/`, then run
-`node scripts/build-characters.mjs <dir>`.
+`public/models/people/` holds nine people (about 7.4 MB), each with a near mesh, a far mesh and six clips. You only
+need this to change them:
+
+1. Python with `bpy`, `numpy` and `pillow`; the [MPFB](https://static.makehumancommunity.org/mpfb.html) extension
+   installed as `bl_ext.user_default.mpfb`.
+2. A work folder with `mhdata/` (the unpacked `makehuman_system_assets_cc0.zip`) and `bvh/` (100STYLE recordings).
+3. `python scripts/people/build_people.py <work> <raw>` then `node scripts/people/optimise.mjs <raw>`.
+
+Textures: `python scripts/build-surfaces.py <ambientCG folders> <sky.hdr> public/textures`.
 
 ### Adding a person
 
 Append to `PEOPLE` in `src/data/people.ts`. `look.model` picks an outfit
-(`m-casual`, `m-hoodie`, `m-suit`, `w-formal`, …) with optional `skin`, `hair`
-and per-material `tint`. `spot` is either a sidewalk spot
+(`m-tee`, `m-veshti`, `w-saree`, `w-kurti`, …) with optional `top` and `bottom` cloth dyes and a `skin` tone. `spot` is either a sidewalk spot
 `{ block: [bx, bz], side: 'n'|'s'|'e'|'w', t: 0..1 }` (blocks are a 7×7 grid,
 west→east, north→south) or an exact `{ at: [x, z], facing }`.
 
@@ -95,6 +111,6 @@ only the written spec is committed.
 
 - Real profiles from a backend (the schema mirrors a typical `profiles` table)
 - Footstep audio per surface (road, sand, grass), ambient sea and traffic sound
-- Touch joystick for phones (tap-to-walk works today)
+- Rooms behind shop windows
 - More districts: Besant Nagar, Adyar, Central; metro line on a viaduct
 - Day/night cycle with lit windows; Margazhi kolams on doorsteps

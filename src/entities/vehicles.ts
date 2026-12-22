@@ -186,13 +186,13 @@ function car(sedan: boolean): Design {
     for (const s of [-1, 1]) tint.add(limb(V(s * side(y0), y0, z0), V(s * side(y1), y1, z1), r, r, 6), '#ffffff', 'paint');
   };
   if (sedan) {
-    pillar(0.98, 0.97, 0.36, 1.42, 0.032);
+    pillar(0.88, 0.99, 0.36, 1.42, 0.028);
     pillar(-0.12, 0.98, -0.18, 1.46, 0.035);
-    pillar(-1.46, 0.99, -0.94, 1.42, 0.05);
+    pillar(-1.38, 1.0, -0.94, 1.41, 0.04);
   } else {
-    pillar(0.98, 0.98, 0.38, 1.47, 0.032);
+    pillar(0.9, 1.0, 0.38, 1.47, 0.028);
     pillar(-0.12, 1.0, -0.18, 1.5, 0.035);
-    pillar(-1.68, 1.01, -1.52, 1.47, 0.06);
+    pillar(-1.62, 1.03, -1.5, 1.46, 0.045);
   }
   for (const s of [-1, 1]) {
     // Lamps, mirrors, handles, sill line.

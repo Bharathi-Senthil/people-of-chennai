@@ -187,8 +187,8 @@ export class FollowCamera {
     if (!this.initialised) this.snap();
     this.smoothTarget.lerp(this.target, 1 - Math.exp(-dt * stiffness));
     const clear = this.clearDistance(this.smoothTarget);
-    // Pull in at once when something is in the way; ease back out.
-    this.actual = clear < this.actual ? clear : THREE.MathUtils.damp(this.actual, clear, 3, dt);
+    // Pull in quickly when something is in the way; ease back out.
+    this.actual = THREE.MathUtils.damp(this.actual, clear, clear < this.actual ? 16 : 2.5, dt);
     this.camera.position.copy(this.smoothTarget).addScaledVector(this.dir(), this.actual);
     this.camera.lookAt(this.smoothTarget);
   }

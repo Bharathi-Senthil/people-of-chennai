@@ -396,7 +396,8 @@ body.touch .for-keys {
 body.touch .for-touch {
   display: inline;
 }
-body[data-ride='riding'] #hint {
+body[data-ride='riding'] #hint,
+body.touch[data-ride='riding'] #hint-touch {
   display: none;
 }
 body.touch .tool kbd {

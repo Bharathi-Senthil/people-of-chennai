@@ -58,6 +58,9 @@ export class App {
   private post: Post;
   private pacer: Pacer;
   private basePixels: number;
+  /** No graphics card: a quieter city with cheaper frames. */
+  private lite: boolean;
+  private frames = 0;
   private fov = fovFor(innerWidth / innerHeight);
   private lights = createLights(this.scene, COARSE ? 1024 : 2048);
 
@@ -90,7 +93,9 @@ export class App {
 
   constructor(stage: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.basePixels = Math.min(devicePixelRatio, COARSE ? 1.5 : 1.75);
+    const slow = (this.lite = isSoftwareRenderer(this.renderer) && FORCED === null);
+    // Without a graphics card every pixel is drawn by the processor: draw far fewer of them.
+    this.basePixels = slow ? 0.5 : Math.min(devicePixelRatio, COARSE ? 1.5 : 1.75);
     this.renderer.setPixelRatio(this.basePixels);
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = true;
@@ -105,9 +110,8 @@ export class App {
       const map = (m as THREE.MeshStandardMaterial).map;
       if (map) map.anisotropy = aniso;
     }
-    const slow = isSoftwareRenderer(this.renderer);
     const quality = (FORCED !== null ? Math.min(2, Math.max(0, Number(FORCED) || 0)) : slow ? 0 : COARSE ? 1 : 2) as Quality;
-    this.post = new Post(this.renderer, quality, slow && FORCED === null ? 0 : 4);
+    this.post = new Post(this.renderer, quality, slow ? 0 : 4);
     this.post.exposure = 1.2;
     this.post.resize();
     this.pacer = new Pacer(this.post, (scale) => {
@@ -199,7 +203,7 @@ export class App {
         this.signals = new Signals(this.materials, colliders);
         const park = blockBounds(5, 4);
         this.cows = new Cows(SEED + 2, this.materials, [[150, 18], [146, -95], [park.cx, park.cz], [roadCenter(3), 40]]);
-        this.traffic = new Traffic(SEED + 1, this.materials, this.humans, this.signals, COARSE ? 0.7 : 1);
+        this.traffic = new Traffic(SEED + 1, this.materials, this.humans, this.signals, this.lite ? 0.35 : COARSE ? 0.7 : 1);
         this.bike = new Bicycle(this.materials, colliders);
         this.bike.place(BIKE_SPOT.x, BIKE_SPOT.z, BIKE_SPOT.heading);
         this.bike.setRider(null);
@@ -216,7 +220,7 @@ export class App {
           this.scene.add(npc.object);
         }
         this.ui.setMet(this.metCount(), PEOPLE.length);
-        this.pedestrians = new Pedestrians(this.humans, SEED + 3, COARSE ? 9 : 16, [[3, 2]]);
+        this.pedestrians = new Pedestrians(this.humans, SEED + 3, this.lite ? 4 : COARSE ? 9 : 16, [[3, 2]]);
         this.scene.add(this.pedestrians.group);
       }],
       ['Lighting the streets…', async () => {
@@ -258,7 +262,7 @@ export class App {
     this.lastFrame = now;
     this.timer.update();
     // Ease out the jitter of the browser's timestamps: uneven steps read as stutter even at 60 fps.
-    const raw = Math.min(this.timer.getDelta(), 0.05);
+    const raw = Math.min(this.timer.getDelta(), 0.1);
     this.step = this.step && Math.abs(raw - this.step) < 0.006 ? this.step + (raw - this.step) * 0.2 : raw;
     const dt = this.step;
     if (this.mode === 'loading') return; // the cover is up; leave the main thread to the builder
@@ -290,6 +294,8 @@ export class App {
       this.player.character.setDetail(this.camera.position.distanceTo(this.focus));
     }
 
+    if (this.lite) this.renderer.shadowMap.autoUpdate = this.frames++ % 6 === 0;
+    if (REDUCED) this.post.speed = 0;
     this.post.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
   }

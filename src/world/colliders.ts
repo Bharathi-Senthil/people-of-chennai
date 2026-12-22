@@ -44,8 +44,8 @@ export class Colliders {
     return this.rects.some((b) => x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r);
   }
 
-  /** True if a 3D point is inside any obstacle (used to keep the camera out of buildings). */
+  /** True if a 3D point is inside any obstacle (used to keep the camera out of buildings). Poles and trunks don't count. */
   occludes(x: number, y: number, z: number, r: number, minHeight = 0) {
-    return this.rects.some((b) => b.h > minHeight && y < b.h + r && x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r);
+    return this.rects.some((b) => b.h > minHeight && (b.maxX - b.minX > 1.2 || b.maxZ - b.minZ > 1.2) && y < b.h + r && x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r);
   }
 }

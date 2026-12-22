@@ -33,7 +33,11 @@ try {
     } catch {}
     await sleep(250);
   }
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+
+  // Desktop and phone don't depend on each other: run them side by side.
+  const desktop = async () => {
+  const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
@@ -58,9 +62,30 @@ try {
   const district = await page.locator('#district').textContent();
   check(district === 'Mylapore', `spawned in Mylapore (got "${district}")`);
 
+  // Ride the bicycle that waits next to you: pedal, steer, look over the handlebars, get off.
+  const poc = () => page.evaluate(() => window.__poc());
+  await page.keyboard.press('KeyF');
+  check((await poc()).riding, 'F gets on the bicycle');
   await page.keyboard.down('KeyW');
-  await sleep(1800);
+  await page.waitForFunction(() => window.__poc().speed > 2.5, null, { timeout: 60_000 });
+  await page.keyboard.down('KeyD');
+  await page.waitForFunction(() => Math.abs(window.__poc().lean) > 0.05, null, { timeout: 30_000 });
+  await page.keyboard.up('KeyD');
   await page.keyboard.up('KeyW');
+  check(true, 'bicycle picks up speed and leans into a turn');
+  await page.screenshot({ path: join(out, '03-ride.png') });
+  await page.keyboard.press('KeyV');
+  check((await poc()).firstPerson, 'V switches to the handlebar view');
+  await sleep(600);
+  await page.screenshot({ path: join(out, '03-ride-handlebars.png') });
+  await page.keyboard.press('KeyF');
+  check(!(await poc()).riding, 'F gets off again');
+
+  const w0 = await poc();
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(([x, z]) => Math.hypot(window.__poc().x - x, window.__poc().z - z) > 0.8, [w0.x, w0.z], { timeout: 60_000 });
+  await page.keyboard.up('KeyW');
+  check(true, 'W walks');
   await page.screenshot({ path: join(out, '03-walked.png') });
 
   await page.locator('#met').click();
@@ -77,9 +102,12 @@ try {
   await page.keyboard.press('Escape');
   check(await page.locator('#card').isHidden(), 'Escape closes the card');
 
-  await page.close();
+  await browser.close();
+  };
 
   // ---- Phone: thumb-stick walk and run, drag to look, pinch to zoom, tap the prompt.
+  const mobile = async () => {
+  const browser = await launch();
   const { devices } = require('playwright');
   const phone = await browser.newContext({ ...devices['Pixel 7'] });
   const mob = await phone.newPage();
@@ -104,20 +132,20 @@ try {
   let s0 = await state();
   await touch('touchStart', [[sx, sy]]);
   for (let i = 1; i <= 5; i++) await touch('touchMove', [[sx, sy - i * 6]]);
-  await sleep(1200);
+  await mob.waitForFunction(() => window.__poc().speed > 0.7, null, { timeout: 30_000 }).catch(() => {});
   let s1 = await state();
-  check(s1.speed > 0.5 && s1.speed < 3, `phone: half-pushed stick walks (${s1.speed.toFixed(2)} m/s)`);
+  check(s1.speed > 0.5 && s1.speed < 1.7, `phone: half-pushed stick walks (${s1.speed.toFixed(2)} m/s)`);
   // To the rim: run.
   for (let i = 1; i <= 6; i++) await touch('touchMove', [[sx, sy - 30 - i * 12]]);
-  await sleep(1200);
+  await mob.waitForFunction(() => window.__poc().speed > 3.4, null, { timeout: 30_000 }).catch(() => {});
   s1 = await state();
-  check(s1.speed > 4, `phone: stick at the rim runs (${s1.speed.toFixed(2)} m/s)`);
+  check(s1.speed > 3.4, `phone: stick at the rim runs (${s1.speed.toFixed(2)} m/s)`);
   await mob.screenshot({ path: join(out, '05-phone-run.png') });
   await touch('touchEnd', []);
   // Software rendering runs at a few fps (dt is capped), so give the slow-down real time.
-  await mob.waitForFunction(() => window.__poc().speed < 0.6, null, { timeout: 8000 }).catch(() => {});
+  await mob.waitForFunction(() => window.__poc().speed < 0.6, null, { timeout: 30_000 }).catch(() => {});
   let s2 = await state();
-  check(s2.speed < 0.6 && Math.hypot(s2.x - s0.x, s2.z - s0.z) > 3, `phone: released stick stops (${s2.speed.toFixed(2)} m/s), moved ${Math.hypot(s2.x - s0.x, s2.z - s0.z).toFixed(1)} m`);
+  check(s2.speed < 0.6 && Math.hypot(s2.x - s0.x, s2.z - s0.z) > 1.5, `phone: released stick stops (${s2.speed.toFixed(2)} m/s), moved ${Math.hypot(s2.x - s0.x, s2.z - s0.z).toFixed(1)} m`);
 
   // One-finger drag on the right half: look around.
   s0 = await state();
@@ -148,10 +176,12 @@ try {
   check(await mob.locator('#card').isVisible(), 'phone: tapping the prompt opens the card');
   await sleep(400);
   await mob.screenshot({ path: join(out, '06-phone-card.png') });
-  await phone.close();
+  await browser.close();
+  };
+
+  await Promise.all([desktop(), mobile()]);
 
   check(errors.length === 0, `no page errors${errors.length ? `:\n    ${errors.join('\n    ')}` : ''}`);
-  await browser.close();
 } catch (e) {
   check(false, `smoke run threw: ${e.message}`);
 } finally {

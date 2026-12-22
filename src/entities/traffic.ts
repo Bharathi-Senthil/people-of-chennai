@@ -183,7 +183,14 @@ export class Traffic {
       const step = v.v * dt;
       v.s += step;
       v.spin += step;
-      if (v.s > v.max) v.s = v.min;
+      if (v.s > v.max) {
+        // Back to the start of the road, once there is room; until then it waits out of sight.
+        const lane = this.lanes.get(`${v.axis}${v.road}${v.dir}`)!;
+        if (lane.some((o) => o !== v && o.s < v.min + 16)) {
+          v.s = v.max;
+          v.v = 0;
+        } else v.s = v.min;
+      }
       const soft = v.kind === 'bus' ? 0.006 : v.kind === 'scooter' ? 0.004 : 0.011;
       v.pitch = THREE.MathUtils.damp(v.pitch, -v.a * soft, 5, dt);
       v.phase += dt;

@@ -1,9 +1,9 @@
-Character models: "Ultimate Modular Men" and "Ultimate Modular Women" by Quaternius
-https://quaternius.com/packs/ultimatemodularcharacters.html
-https://quaternius.com/packs/ultimatemodularwomen.html
-
-License: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+Bodies, skin, hair and base clothes: MakeHuman Community system assets, CC0 1.0
 https://creativecommons.org/publicdomain/zero/1.0/
 
-Converted for the web with scripts/build-characters.mjs (clips trimmed, UVs removed,
-meshopt-compressed). No other changes to the artwork.
+Motion: "100STYLE" by Ian Mason, Sebastian Starke and Taku Komura, CC BY 4.0
+https://zenodo.org/records/8127870
+https://creativecommons.org/licenses/by/4.0/
+Changes: cut into loops, made in-place, retargeted.
+
+Assembled with scripts/people/ in this repository.

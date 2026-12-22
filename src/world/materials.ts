@@ -561,6 +561,14 @@ function kerbTexture() {
   });
 }
 
+/** Lamps glow in their own colour (three's emissive ignores vertex colours). */
+function glowing(mat: THREE.MeshStandardMaterial) {
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb;');
+  };
+  return mat;
+}
+
 export function createMaterials(surfaces: Surfaces): Materials {
   const base = { vertexColors: true, flatShading: true } as const;
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
@@ -591,6 +599,6 @@ export function createMaterials(surfaces: Surfaces): Materials {
     chrome: std({ vertexColors: true, roughness: 0.16, metalness: 1 }),
     rubber: std({ vertexColors: true, roughness: 0.88 }),
     window: std({ vertexColors: true, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.3 }),
-    lamp: std({ vertexColors: true, roughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0.4 }),
+    lamp: glowing(std({ vertexColors: true, roughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0.6 })),
   };
 }
