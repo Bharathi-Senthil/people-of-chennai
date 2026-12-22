@@ -1,13 +1,14 @@
 # People of Chennai
 
-A 3D Chennai to walk and cycle through in the browser. Stroll from the Mylapore temple
+A 3D Chennai to walk, cycle and drive through in the browser. Stroll from the Mylapore temple
 to Marina Beach and meet the designers, developers and makers who build the
 city: walk up to someone, read what they're working on, and say vanakkam.
 
 Inspired by [People of Bengaluru](https://peopleofbengaluru.com). See
 [`docs/reference/peopleofbengaluru.com.md`](docs/reference/peopleofbengaluru.com.md)
 for what we learnt from it and how each idea maps to our own version. Lighting, motion and
-the bicycle took cues from BikeNYC: [`docs/reference/bikenyc.netlify.app.md`](docs/reference/bikenyc.netlify.app.md).
+the bicycle took cues from BikeNYC ([notes](docs/reference/bikenyc.netlify.app.md)); vehicle detail and driving from
+VICE '86 ([notes](docs/reference/heat.pplx.app.md)).
 
 > All profiles in `src/data/people.ts` are **sample data** (invented names,
 > companies and placeholder links) until real people opt in.
@@ -26,9 +27,12 @@ zoom, **click** the ground to walk there, **click a person** or press **E** near
 them to open their card, **Esc** to close. The "Met" chip (top right) lists
 everyone and can take you to them.
 
-**Cycling:** press **F** beside the bicycle (it waits where you arrive). **W** pedals, **S** brakes, **A/D** steer,
-**Shift** sprints, **V** switches between the chase and handlebar views, **F** gets off. On touch screens use the
-**Ride**, **View** buttons and the thumb-stick: up to pedal, sideways to steer, back to brake.
+**Driving and cycling:** stand beside the bicycle, or any auto, scooter, car or bus in the traffic, and press **F** to
+take it (its driver will have something to say). **W** goes, **S** brakes and reverses, **A/D** steer, **Space** is the
+handbrake, **Shift** sprints on the cycle, **H** sounds the horn, **V** switches between chase and driver's views, and
+**F** gets out. On touch screens use the buttons and the thumb-stick: up to go, sideways to steer, back to brake.
+
+**Map:** **M** (or tap the small map) opens the city map. Click a place for directions, or a person to visit them.
 
 On phones and tablets: put your left thumb anywhere in the bottom-left corner
 and a **thumb-stick** appears under it. Push a little to stroll, further to walk,
@@ -59,7 +63,7 @@ with distance so feet don't slide. Traffic follows a car-following model with si
 src/
   main.ts, app.ts          bootstrap; loader stages, intro → play, interaction
   config.ts                world grid, palette, seed
-  core/                    seeded RNG, input + third-person camera, GPU check, post-processing + frame pacing
+  core/                    seeded RNG, input + third-person camera, GPU check, post-processing + frame pacing, sound
   world/
     city.ts                roads, blocks, parks, street furniture, beach, skyline
     buildings.ts           walk-up houses (balconies, shops, terraces) and glass towers
@@ -74,9 +78,11 @@ src/
     districts.ts           Mylapore / T. Nagar / OMR / Beach Road, ground height
     colliders.ts, spots.ts walkable-space rects; where people stand
   entities/                humans, player, NPCs, pedestrians, bicycle, seat + ik (posing riders),
-                           vehicles (models), traffic (driving), cows
+                           parts (lamps, mirrors, plates…), vehicles (models), traffic (other
+                           drivers), drive (you at the wheel), evicted (whose it was), cows
   data/people.ts           Person schema + sample profiles
   ui/ui.ts                 hero, loader, HUD, profile card, directory
+  ui/map.ts                minimap, full map, street names, directions
   ui/joystick.ts           floating thumb-stick for touch screens
 ```
 

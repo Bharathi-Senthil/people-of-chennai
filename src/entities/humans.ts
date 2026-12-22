@@ -102,7 +102,7 @@ function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
           float lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
           float grey = 1.0 - smoothstep(0.12, 0.35, (hi - lo) / (hi + 0.02));
           diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), dyeTop, k.r) * mix(vec3(1.0), dyeBottom, k.g), grey);
-          diffuseColor.rgb *= mix(vec3(1.0), dyeSkin, k.b);
+          diffuseColor.rgb *= mix(vec3(1.0), dyeSkin, k.b) * (1.0 - 0.2 * eye);
         }`,
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 0.5, vColor.b);\nfloat wet = step(0.9, min(vColor.r, min(vColor.g, vColor.b)));\nroughnessFactor = mix(roughnessFactor, 0.06, wet);\nfloat flesh = vColor.b * (1.0 - wet);')

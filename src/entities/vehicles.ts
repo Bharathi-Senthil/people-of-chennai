@@ -294,7 +294,7 @@ function car(sedan: boolean): Design {
     ? [[-L, 0.34], [-L - 0.02, 0.72], [-L + 0.1, 0.98], [-1.35, 1.02], [0.85, 0.98], [1.75, 0.86], [L, 0.68], [L + 0.02, 0.34], [L - 0.2, 0.24], ...sill]
     : [[-L, 0.36], [-L - 0.02, 0.8], [-L + 0.06, 1.02], [-1.2, 1.04], [0.85, 1.0], [1.55, 0.9], [L, 0.72], [L + 0.02, 0.36], [L - 0.2, 0.24], ...sill];
   tint.add(taper(hull(lower, w, 0.09, 0.16), 0.75, 1.05, 0.05, 0.13, L), '#ffffff', 'paint');
-  body.add(boxAt(w - 0.46, 0.5, L * 2 - 0.6, 0, 0.27, 0), '#0c0d0e', 'rubber'); // what you see behind the wheels
+  body.add(boxAt(w - 0.5, 0.5, L * 2 - 1.1, 0, 0.27, 0), '#0c0d0e', 'rubber'); // what you see behind the wheels
   /** Half width of the shell at a height and distance along the car. */
   const flank = (y: number, z: number) => (w / 2) * (1 - 0.05 * THREE.MathUtils.clamp((y - 0.75) / 0.3, 0, 1)) * (1 - 0.13 * Math.min(1, Math.max(0, Math.abs(z) / L - 0.72) / 0.28) ** 2);
 
@@ -328,7 +328,18 @@ function car(sedan: boolean): Design {
   // Interior: dashboard, wheel, seats with headrests.
   body.add(boxAt(w - 0.3, 0.02, 2.2, 0, base + 0.02, -0.3), '#141517', 'smooth');
   pad(body, w - 0.34, 0.12, 0.3, at(0, base + 0.06, 0.62), '#1d1f21', 'smooth', 0.05);
-  body.add(new THREE.TorusGeometry(0.17, 0.014, 8, 28).rotateX(-0.45).translate(-0.36, base + 0.12, 0.42), '#101112', 'rubber');
+  {
+    // Steering wheel: stitched rim, three spokes, boss; instruments in a hooded binnacle behind it.
+    const m = at(-0.36, base + 0.115, 0.4, 0.42);
+    body.add(new THREE.TorusGeometry(0.172, 0.0145, 10, 40), '#5a4534', 'smooth', m);
+    for (const a of [Math.PI / 2 + 2.1, Math.PI / 2 - 2.1, -Math.PI / 2]) body.add(limb(V(0, 0, 0.012), V(Math.cos(a) * 0.168, Math.sin(a) * 0.168, 0), 0.016, 0.011, 8), '#8b8f93', 'metal', m);
+    body.add(new THREE.CylinderGeometry(0.05, 0.055, 0.035, 20).rotateX(Math.PI / 2), '#2a2c2f', 'smooth', m);
+    decal(body, 'roundel', 0.04, 0.04, m.clone().multiply(at(0, 0, -0.0185, 0, Math.PI)));
+    pad(body, 0.36, 0.1, 0.12, at(-0.36, base + 0.12, 0.56), '#26282b', 'smooth', 0.035);
+    for (const x of [-0.44, -0.28]) decal(body, 'dial', 0.075, 0.075, at(x, base + 0.125, 0.498, 0, Math.PI));
+    pad(body, 0.3, 0.13, 0.02, at(0.02, base + 0.1, 0.468, -0.2, Math.PI), '#0a0f16', 'window', 0.01); // screen
+    for (const x of [-0.6, 0.24, 0.6]) pad(body, 0.12, 0.05, 0.02, at(x, base + 0.07, 0.468, 0, Math.PI), '#3a3d40', 'smooth', 0.01); // vents
+  }
   for (const x of [-0.36, 0.36]) {
     pad(body, 0.46, 0.32, 0.13, at(x, base + 0.1, -0.24, -0.18), '#3c3a38', 'smooth', 0.05);
     pad(body, 0.24, 0.13, 0.08, at(x, base + 0.32, -0.29, -0.12), '#3c3a38', 'smooth', 0.035);
@@ -375,8 +386,6 @@ function car(sedan: boolean): Design {
     // Black liner lips round the wheel arches.
     for (const z of [fz, rz]) body.add(new THREE.TorusGeometry(wr + 0.066, 0.012, 6, 30, Math.PI + 0.3).rotateZ(-0.15).rotateY(Math.PI / 2).translate(s * (flank(0.4, z) - 0.012), wr, z), '#131416', 'rubber');
   }
-  // Bonnet edges and wipers.
-  for (const s of [-1, 1]) pipe(body, [V(s * 0.62, 0.99, 0.95), V(s * 0.63, 0.955, 1.3), V(s * 0.56, 0.865, L - 0.36)], 0.0035, '#0a0b0c', 'rubber', { seg: 4 });
   wiper(body, V(-0.42, 1.0, 0.99), V(0.05, 1.2, 0.735));
   wiper(body, V(0.16, 1.0, 0.99), V(0.6, 1.2, 0.735));
   pad(body, 1.3, 0.12, 0.05, at(0, 0.36, -L + 0.0), '#17181a', 'rubber', 0.025);
@@ -388,7 +397,7 @@ function car(sedan: boolean): Design {
   return {
     body, tint, length: L * 2,
     wheels: wheelsAt([fz, rz], w / 2 - 0.1, wr, 0.2).map((q) => ({ ...q, steers: q.at.z > 0 })),
-    seats: [{ hips: V(-0.36, hipsY + 0.05, -0.1), lean: -0.08, feet: [V(-0.24, 0.42, 0.62), V(-0.48, 0.42, 0.62)], hands: [V(-0.22, base + 0.17, 0.36), V(-0.5, base + 0.17, 0.36)], grip: 0.8, spread: 0.2 }],
+    seats: [{ hips: V(-0.36, hipsY + 0.05, -0.1), lean: -0.08, feet: [V(-0.24, 0.42, 0.62), V(-0.48, 0.42, 0.62)], hands: [V(-0.17, base + 0.15, 0.35), V(-0.55, base + 0.15, 0.35)], grip: 0.8, spread: 0.2 }],
     colors: sedan ? ['#f1f1ee', '#c3c6c9', '#7d8185', '#23262a', '#7a1518', '#1d2f4d'] : ['#f1f1ee', '#b51f1c', '#2f6fa3', '#c3c6c9', '#d8752a', '#54616b'],
   };
 }
@@ -422,7 +431,10 @@ function bus(): Design {
       if (i === 7 && s > 0) continue;
       // Deep-set opening: dark inside, aluminium frame, sliding top light, bars.
       body.add(boxAt(0.02, 0.94, 1.06, s * (X + 0.0), 1.52, z), '#11181b', 'window');
-      pipe(body, [V(s * (X + 0.014), 1.52, z - 0.53), V(s * (X + 0.014), 2.46, z - 0.53), V(s * (X + 0.014), 2.46, z + 0.53), V(s * (X + 0.014), 1.52, z + 0.53)].flatMap((p, k, all) => [p, p.clone().lerp(all[(k + 1) % 4], 0.5)]), 0.018, '#b9bdc0', 'metal', { closed: true, seg: 6, steps: 5 });
+      for (const k of [-1, 1]) {
+        body.add(limb(V(s * (X + 0.014), 1.5, z + k * 0.53), V(s * (X + 0.014), 2.48, z + k * 0.53), 0.02, 0.02, 6), '#b9bdc0', 'metal');
+        body.add(limb(V(s * (X + 0.014), k < 0 ? 1.52 : 2.46, z - 0.54), V(s * (X + 0.014), k < 0 ? 1.52 : 2.46, z + 0.54), 0.02, 0.02, 6), '#b9bdc0', 'metal');
+      }
       body.add(boxAt(0.03, 0.028, 1.04, s * (X + 0.012), 2.1, z), '#b9bdc0', 'metal');
       for (const y of [1.66, 1.8, 1.94]) body.add(limb(V(s * (X + 0.03), y, z - 0.52), V(s * (X + 0.03), y, z + 0.52), 0.009, 0.009, 6), '#d5d8da', 'chrome');
       body.add(boxAt(0.02, 0.3, 0.46, s * (X - 0.004), 1.54, z - 0.2), '#275a7a', 'smooth'); // seat back just inside
@@ -455,10 +467,10 @@ function bus(): Design {
   }
   decal(body, 'busSide', 1.0, 0.25, at(X + 0.014, 2.66, doors[1] - 1.2, 0, Math.PI / 2));
   // Windscreen: two panes in rubber, visor, route board, wipers.
-  const pane = (u: number, v: number, off = 0) => V((u - 0.5) * 2 * 1.13, 1.42 + v * 0.98, F + 0.045 - v * 0.035 - Math.abs((u - 0.5) * 2) ** 4 * 0.06 + off);
+  const pane = (u: number, v: number, off = 0) => V((u - 0.5) * 2 * 1.13, 1.42 + v * 0.98, F + 0.066 - v * 0.03 + off);
   body.add(skin(20, 3, (u, v) => pane(u, v)), '#172227', 'window');
-  const ring = [...Array.from({ length: 9 }, (_, i) => pane(i / 8, 0)), pane(1, 0.5), ...Array.from({ length: 9 }, (_, i) => pane(1 - i / 8, 1)), pane(0, 0.5)];
-  pipe(body, ring, 0.026, '#111213', 'rubber', { closed: true, steps: 3 });
+  for (const v of [0, 1]) pipe(body, Array.from({ length: 11 }, (_, i) => pane(i / 10, v)), 0.026, '#111213', 'rubber', { steps: 2 });
+  for (const u of [0, 1]) pipe(body, [pane(u, 0), pane(u, 0.5), pane(u, 1)], 0.026, '#111213', 'rubber');
   pipe(body, [pane(0.5, 0), pane(0.5, 0.5), pane(0.5, 1)], 0.02, '#111213', 'rubber');
   wiper(body, pane(0.3, 0.0, 0.03), pane(0.12, 0.72, 0.02));
   wiper(body, pane(0.7, 0.0, 0.03), pane(0.54, 0.72, 0.02));
@@ -477,7 +489,8 @@ function bus(): Design {
   plate(body, 0.8, -L - 0.035, true, 0.5);
   return {
     body, tint, length: L * 2 + 0.3, wheels: wheelsAt([3.05, -2.75], 1.08, 0.49, 0.28).map((q) => ({ ...q, steers: q.at.z > 0 })), colors: ['#a81e22', '#a81e22', '#1f5fa8', '#1f7a4f'],
-    seats: [],
+    // The driver sits on the right, out of sight behind the dark glass.
+    seats: [{ hips: V(-0.78, 1.3, 4.1), lean: 0, feet: [V(-0.62, 0.9, 4.6), V(-0.94, 0.9, 4.6)], hands: [V(-0.6, 1.75, 4.5), V(-0.96, 1.75, 4.5)], grip: 0.8 }],
   };
 }
 
@@ -527,20 +540,51 @@ function scooter(): Design {
 const DESIGNS: Record<Kind, () => Design> = { auto, bus, car: () => car(true), hatch: () => car(false), scooter };
 const WHEEL_STYLE: Record<Kind, 'alloy' | 'steel' | 'bus'> = { auto: 'steel', bus: 'bus', car: 'alloy', hatch: 'steel', scooter: 'steel' };
 
-/** Hidden scene graph used to pose people before freezing them. */
-function rider(lib: HumanLibrary, look: HumanLook, seat: Seat) {
+/** Hidden scene graph used to pose people before freezing them. Helmeted riders lose their hair under it. */
+function rider(lib: HumanLibrary, look: HumanLook, seat: Seat, helmetColor: string | null, materials: Materials) {
   const space = new THREE.Group();
   const h = lib.create(look);
   h.setDetail(1000); // the light mesh is plenty at driving distance
   space.add(h.root);
   h.pose = () => sit(h, space, seat);
   h.update(0, 0);
-  return freeze(h, space);
+  const parts = freeze(h, space);
+  if (!helmetColor) return parts;
+  const head = space.worldToLocal(h.bone('head').getWorldPosition(new THREE.Vector3()));
+  const b = new MeshBuilder();
+  helmet(b, head, helmetColor);
+  return [
+    ...parts.filter((p) => p.material.name !== 'hair'),
+    ...(b.build(materials).children as THREE.Mesh[]).map((m) => ({ geometry: m.geometry as THREE.BufferGeometry, material: m.material as THREE.Material })),
+  ];
 }
 
-function helmet(b: MeshBuilder, seat: Seat, color: string) {
-  // Over where the head of a 1.7 m person sits above those hips.
-  b.add(new THREE.SphereGeometry(0.145, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.62).scale(0.95, 1.05, 1.12).translate(seat.hips.x, seat.hips.y + 0.7, seat.hips.z + 0.06), color, 'paint');
+/** Open-face helmet that sits on the crown and stops above the brows, with a raised visor and chin strap. */
+function helmet(b: MeshBuilder, head: THREE.Vector3, color: string) {
+  // The head bone is at the base of the skull; the middle of the skull is a hand's breadth above and forward.
+  const c = V(head.x, head.y + 0.105, head.z + 0.018);
+  const shell = (grow: number, flip: boolean) => skin(36, 16, (u, v) => {
+    const a = u * Math.PI * 2; // 0 = front
+    const front = Math.max(0, Math.cos(a));
+    // How far down the shell comes: brow line in front, over the ears at the sides, nape behind.
+    const low = THREE.MathUtils.lerp(-0.62, 0.3, front ** 0.55);
+    const el = THREE.MathUtils.lerp(Math.asin(low), Math.PI / 2, v);
+    return V(c.x + Math.sin(a) * Math.cos(el) * (0.108 + grow), c.y + Math.sin(el) * (0.128 + grow), c.z + Math.cos(a) * Math.cos(el) * (0.132 + grow));
+  }, flip);
+  b.add(shell(0.012, false), color, 'paint');
+  b.add(shell(0.002, true), '#121314', 'rubber');
+  const rim = Array.from({ length: 28 }, (_, i) => {
+    const a = (i / 28) * Math.PI * 2;
+    const el = Math.asin(THREE.MathUtils.lerp(-0.62, 0.3, Math.max(0, Math.cos(a)) ** 0.55));
+    return V(c.x + Math.sin(a) * Math.cos(el) * 0.119, c.y + Math.sin(el) * 0.139, c.z + Math.cos(a) * Math.cos(el) * 0.143);
+  });
+  pipe(b, rim, 0.006, '#0c0d0e', 'rubber', { closed: true, seg: 6, steps: 3 });
+  // Clear visor, flipped up.
+  b.add(skin(20, 6, (u, v) => { const a = (u - 0.5) * 2.5; const el = 0.52 + v * 0.5; return V(c.x + Math.sin(a) * Math.cos(el) * 0.135, c.y + Math.sin(el) * 0.152, c.z + Math.cos(a) * Math.cos(el) * 0.162); }), '#4b5a62', 'tint');
+  for (const s of [-1, 1]) {
+    b.add(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 14).rotateZ(Math.PI / 2).translate(c.x + s * 0.119, c.y + 0.035, c.z + 0.03), '#c9ccd0', 'chrome');
+    pipe(b, [V(c.x + s * 0.095, c.y - 0.075, c.z + 0.0), V(c.x + s * 0.066, c.y - 0.15, c.z + 0.035), V(c.x, c.y - 0.183, c.z + 0.05)], 0.004, '#141517', 'rubber', { seg: 5 });
+  }
 }
 
 /**
@@ -550,21 +594,27 @@ function helmet(b: MeshBuilder, seat: Seat, color: string) {
 export class Fleet {
   readonly group = new THREE.Group();
   readonly length: number;
+  readonly seats: Seat[];
+  /** Vehicles nobody is sitting in (or whose driver is a full person, not an instance). */
+  readonly empty = new Set<number>();
   private meshes: THREE.InstancedMesh[] = [];
   private wheelMeshes: THREE.InstancedMesh[] = [];
   private wheels: Wheel[];
   private m = new THREE.Matrix4();
   private mw = new THREE.Matrix4();
+  private turn = new THREE.Matrix4();
   private sc = new THREE.Vector3();
 
   constructor(kind: Kind, count: number, materials: Materials, rng: Rng, lib: HumanLibrary, looks: HumanLook[][]) {
     const d = DESIGNS[kind]();
     this.length = d.length;
+    this.seats = d.seats;
     this.wheels = d.wheels;
     const instanced = (g: THREE.BufferGeometry, mat: THREE.Material, n: number) => {
       const im = new THREE.InstancedMesh(g, mat, n);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      im.castShadow = im.receiveShadow = true;
+      im.castShadow = !mat.transparent;
+      im.receiveShadow = true;
       im.frustumCulled = false;
       im.count = 0;
       // Only vehicles near the camera are worth a second pass for their shadows.
@@ -577,7 +627,6 @@ export class Fleet {
       this.group.add(im);
       return im;
     };
-    if (kind === 'scooter') helmet(d.body, d.seats[0], '#1d1f22');
     const parts = (b: MeshBuilder) => b.build(materials).children as THREE.Mesh[];
     for (const p of parts(d.body)) this.meshes.push(instanced(p.geometry, p.material as THREE.Material, count));
     const c = new THREE.Color();
@@ -596,8 +645,9 @@ export class Fleet {
       options.forEach((look, k) => {
         const mine = Array.from({ length: count }, (_, v) => v).filter((v) => v % options.length === k && (i === 0 || v % 3 !== 0));
         if (!mine.length) return;
-        for (const f of rider(lib, look, seat)) {
+        for (const f of rider(lib, look, seat, kind === 'scooter' && i === 0 ? ['#1d1f22', '#a11d22', '#d9d9d4'][k % 3] : null, materials)) {
           const im = instanced(f.geometry, f.material, mine.length);
+          if (f.material.transparent) im.castShadow = false;
           im.userData.only = new Set(mine);
           this.meshes.push(im);
         }
@@ -620,17 +670,19 @@ export class Fleet {
   }
 
   /** Draws vehicle `i` this frame. `body` includes suspension movement; wheels stay on the road in `base`. */
-  add(i: number, base: THREE.Matrix4, body: THREE.Matrix4, spin: number) {
+  add(i: number, base: THREE.Matrix4, body: THREE.Matrix4, spin: number, steer = 0) {
     for (const im of this.meshes) {
       const only = im.userData.only as Set<number> | undefined;
-      if (only && !only.has(i)) continue;
+      if (only && (!only.has(i) || this.empty.has(i))) continue;
       const slot = im.count++;
       im.setMatrixAt(slot, body);
       const colors = im.userData.colors as THREE.Color[] | undefined;
       if (colors) im.setColorAt(slot, colors[i]);
     }
     for (const w of this.wheels) {
-      this.m.makeRotationX(spin / w.r).scale(this.sc.set(w.w, w.r, w.r)).setPosition(w.at);
+      this.m.makeRotationX(spin / w.r);
+      if (w.steers && steer) this.m.premultiply(this.turn.makeRotationY(steer));
+      this.m.scale(this.sc.set(w.w, w.r, w.r)).setPosition(w.at);
       this.mw.multiplyMatrices(base, this.m);
       for (const im of this.wheelMeshes) im.setMatrixAt(im.count++, this.mw);
     }

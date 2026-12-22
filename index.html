@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>People of Chennai: walk the city, meet the people building it</title>
-    <meta name="description" content="A 3D Chennai you can walk and cycle through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
+    <meta name="description" content="A 3D Chennai you can walk, cycle and drive through. Stroll from Mylapore to Marina Beach and meet the designers, developers and makers of the city." />
     <meta name="theme-color" content="#0F1E33" />
     <meta property="og:title" content="People of Chennai" />
     <meta property="og:description" content="Walk and cycle around a 3D Chennai and meet the people building it." />
@@ -15,14 +15,10 @@
     <div id="stage"></div>
     <div id="cover" aria-hidden="true"><div class="cover-pic"></div><div class="cover-glow"></div></div>
 
-    <nav class="pill">
-      <button type="button" id="about-btn">About</button>
-    </nav>
-
     <section id="hero">
       <p class="eyebrow">People of</p>
       <h1>Chennai</h1>
-      <p class="tagline">Walk it, cycle it, and meet the people building it.</p>
+      <p class="tagline">Walk it, drive it, and meet the people building it.</p>
 
       <div id="gpu-warning" class="panel" hidden>
         <h2>Graphics acceleration is off</h2>
@@ -42,34 +38,75 @@
       <button type="button" class="btn big" id="enter" hidden>Enter the city ▸</button>
     </section>
 
+    <nav id="top">
+      <button type="button" class="icon" id="about-btn" aria-label="About"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.6v.1" /></svg></button>
+      <button type="button" class="icon" id="sound-btn" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10z" /><path class="waves" d="M15.5 9.200a4 4 0 0 1 0 5.600M18 6.800a7.4 7.4 0 0 1 0 10.4" /><path class="cross" d="M16 9.500l5 5M21 9.500l-5 5" /></svg></button>
+      <button type="button" class="icon play-only" id="help-btn" aria-label="Controls"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 10.500v.1M10.5 10.500v.1M14 10.500v.1M17.5 10.500v.1M8 14h8" /></svg></button>
+    </nav>
+
     <div id="hud" hidden>
-      <div class="chip" id="district">Mylapore</div>
-      <button type="button" class="chip chip-btn" id="met">Met <b>0</b> / 0</button>
-      <button type="button" id="prompt" hidden><kbd>E</kbd> Say vanakkam to <b></b></button>
-      <div id="hint" class="hint-keys">
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
-        <span><kbd>Shift</kbd> run</span>
-        <span>Drag to look</span>
-        <span>Click to walk or meet</span>
+      <div id="where"><b id="district">Mylapore</b><span id="street"></span></div>
+      <button type="button" id="met"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5" /><path d="M2.5 20c.6-4 3-6 6.5-6s5.9 2 6.5 6M16 5.300a3.5 3.5 0 0 1 0 6.400M18 14.400c2 .8 3.2 2.7 3.5 5.6" /></svg><span>Met <b>0</b> / 0</span></button>
+
+      <div id="nav">
+        <canvas id="minimap" aria-label="Map. Open the full map" role="button" tabindex="0"></canvas>
+        <kbd>M</kbd>
+        <div id="guide" hidden><i></i><span></span></div>
       </div>
-      <div id="hint-touch" class="hint-touch">
-        <span>Left thumb: walk · push to the rim to run</span>
-        <span>Drag to look · pinch to zoom</span>
-        <span>Tap someone to meet them</span>
-      </div>
-      <div id="hint-ride" class="hint-keys faded">
-        <span class="for-keys"><kbd>W</kbd> pedal <kbd>S</kbd> brake <kbd>A</kbd><kbd>D</kbd> steer <kbd>Shift</kbd> sprint <kbd>V</kbd> view</span>
-        <span class="for-touch">Thumb up to pedal, sideways to steer, back to brake</span>
-      </div>
-      <div id="speed" hidden><b>0</b> km/h</div>
-      <div id="ride-tools">
-        <button type="button" id="view" class="tool" hidden aria-label="Change view"><kbd>V</kbd>View</button>
-        <button type="button" id="ride" class="tool" hidden><kbd>F</kbd><span>Ride the cycle</span></button>
+
+      <div id="speed" hidden><svg viewBox="0 0 120 120"><path class="track" d="M24.6 95.400a50 50 0 1 1 70.8 0" pathLength="100" /><path class="fill" d="M24.6 95.400a50 50 0 1 1 70.8 0" pathLength="100" /></svg><b>0</b><span>km/h</span></div>
+
+      <div id="toast" role="status"></div>
+      <button type="button" id="prompt" hidden><kbd>E</kbd><span>Say vanakkam to <b></b></span></button>
+
+      <div id="actions">
+        <button type="button" id="view" class="act" hidden aria-label="Change view"><kbd>V</kbd><svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.500h7L17 8h3v10.500H4z" /><circle cx="12" cy="13" r="3.3" /></svg><span>View</span></button>
+        <button type="button" id="horn" class="act" hidden aria-label="Horn"><kbd>H</kbd><svg viewBox="0 0 24 24"><path d="M4 10v4h3l9 4V6l-9 4zM19 9.500a4 4 0 0 1 0 5" /></svg><span>Horn</span></button>
+        <button type="button" id="ride" class="act main" hidden><kbd>F</kbd><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.2" /><path d="M3.8 10.500l6.2.8M20.2 10.500l-6.2.8M12 14.200v6.2" /></svg><span>Ride</span></button>
       </div>
       <div id="stick-zone" aria-hidden="true">
         <div class="stick-base"><span class="stick-knob"></span><span class="stick-label">Run</span></div>
       </div>
     </div>
+
+    <section id="help" class="panel" hidden>
+      <button type="button" class="close" aria-label="Close">×</button>
+      <h2>Controls</h2>
+      <div class="for-keys">
+        <h3>On foot</h3>
+        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> run <kbd>E</kbd> talk</p>
+        <h3>Driving and cycling</h3>
+        <p><kbd>F</kbd> get in or out of any vehicle beside you</p>
+        <p><kbd>W</kbd> go <kbd>S</kbd> brake, reverse <kbd>A</kbd><kbd>D</kbd> steer</p>
+        <p><kbd>Space</kbd> handbrake <kbd>Shift</kbd> sprint on the cycle</p>
+        <p><kbd>H</kbd> horn <kbd>V</kbd> view</p>
+        <h3>Anywhere</h3>
+        <p><kbd>M</kbd> map · drag to look · scroll to zoom</p>
+      </div>
+      <div class="for-touch">
+        <p><b>Left thumb</b> walks; push to the rim to run. When driving: up goes, back brakes, sideways steers.</p>
+        <p><b>Drag</b> to look, <b>pinch</b> to zoom, <b>tap</b> someone to meet them.</p>
+        <p>Stand beside any vehicle and tap <b>Get in</b>.</p>
+        <p>Tap the <b>small map</b> for the big one, then tap a place for directions.</p>
+      </div>
+      <button type="button" class="btn" id="help-ok">Got it</button>
+    </section>
+
+    <section id="map" hidden>
+      <canvas></canvas>
+      <header><h2>Chennai</h2><p>Tap a place for directions, or a person to visit them.</p></header>
+      <button type="button" class="close icon" aria-label="Close map">×</button>
+      <div class="map-tools">
+        <button type="button" class="icon" id="map-in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
+        <button type="button" class="icon" id="map-out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg></button>
+        <button type="button" class="icon" id="map-me" aria-label="Find me"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" /><path d="M12 2.500V6M12 18v3.500M2.5 12H6M18 12h3.5" /></svg></button>
+      </div>
+      <div id="map-pop" hidden><b></b><span></span><div><button type="button" data-do="route">Directions</button><button type="button" data-do="go">Go now</button></div></div>
+      <footer>
+        <ul><li style="--c: #ffb02e">To meet</li><li style="--c: #43d39a">Met</li><li style="--c: #7cc7ff">Your cycle</li><li style="--c: #ffd02e">Auto</li></ul>
+        <div id="map-route" hidden><span><b>0 m</b> to go</span><button type="button" id="map-clear">Clear</button></div>
+      </footer>
+    </section>
 
     <aside id="card" class="panel" hidden aria-live="polite">
       <button type="button" class="close" aria-label="Close">×</button>
@@ -92,7 +129,7 @@
 
     <dialog id="about" class="panel">
       <h2>About</h2>
-      <p>People of Chennai is a small Chennai to walk and cycle through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
+      <p>People of Chennai is a small Chennai to walk, cycle and drive through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
       <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
       <p class="muted">Built with open assets: MakeHuman people, 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
       <form method="dialog"><button class="btn">Back to the city</button></form>

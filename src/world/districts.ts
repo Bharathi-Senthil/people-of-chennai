@@ -43,8 +43,8 @@ export function groundHeight(x: number, z: number): number {
     return Math.max(-0.3, 0.28 - Math.max(0, x - (WATERLINE_X - 14)) * 0.035);
   }
   const inBlock = (v: number) => {
-    const local = (v - CITY_MIN) % CELL;
-    return v > CITY_MIN && v < CITY_MAX && local >= ROAD;
+    if (v <= CITY_MIN || v >= CITY_MAX) return true; // the last row of houses, outside the ring road
+    return (v - CITY_MIN) % CELL >= ROAD;
   };
   return inBlock(x) && inBlock(z) ? 0.25 : 0;
 }

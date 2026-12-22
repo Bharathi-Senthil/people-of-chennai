@@ -207,16 +207,58 @@ export class CityGenerator {
     this.flush('beach');
   }
 
+  /** One more row of houses across the outermost roads, so the streets never face open ground. */
+  outskirts() {
+    const { b, rng } = this;
+    const depth = 15;
+    for (const side of ['n', 's', 'w'] as const) {
+      for (let i = 0; i < GRID; i++) {
+        const bb = blockBounds(i, i);
+        const [lo, hi] = side === 'w' ? [bb.minZ, bb.maxZ] : [bb.minX, bb.maxX];
+        const mid = (lo + hi) / 2;
+        // Distance out from the road's edge to a point, turned to suit the side.
+        const put = (along: number, out: number): [number, number] => (side === 'w' ? [CITY_MIN - out, along] : [along, side === 'n' ? CITY_MIN - out : CITY_MAX + out]);
+        const [cx, cz] = put(mid, depth / 2);
+        b.add(boxAt(side === 'w' ? depth : BLOCK, 0.25, side === 'w' ? BLOCK : depth, cx, 0, cz), COLORS.sidewalk, 'paving');
+        const [kx, kz] = put(mid, 0.13);
+        b.add(tiledBoxAt(side === 'w' ? 0.3 : BLOCK + 0.04, 0.32, side === 'w' ? BLOCK + 0.04 : 0.3, kx, 0, kz, 1, 0.32), '#ffffff', 'kerb');
+        const n = rng.int(2, 3);
+        const w = BLOCK / n;
+        const face: Face = side === 'w' ? 'e' : side === 'n' ? 's' : 'n';
+        for (let k = 0; k < n; k++) {
+          const at = lo + w * (k + 0.5);
+          const [x, z] = put(at, 9.2);
+          const d = 9.5;
+          buildHouse(this.ctx, side === 's' ? 'marina' : side === 'w' ? 'tnagar' : 'mylapore', x, z, side === 'w' ? d : w - 0.7, side === 'w' ? w - 0.7 : d, face);
+          const [tx, tz] = put(lo + w * k + 1.2, 1.3);
+          if (!this.isReserved(tx, tz)) {
+            addShadeTree(b, rng, tx, tz, rng.range(0.85, 1.1));
+            this.colliders.addCentered(tx, tz, 0.6, 0.6, 3);
+          }
+        }
+        if (i % 2 || i === GRID - 1) this.flush(`outskirts-${side}-${i}`);
+      }
+      // The streets carry on out of town between them.
+      for (let i = 0; i <= GRID; i++) {
+        if (side !== 'w' && i === GRID) continue;
+        const [x, z] = side === 'w' ? [CITY_MIN - 24.9, roadCenter(i)] : [roadCenter(i), side === 'n' ? CITY_MIN - 24.9 : CITY_MAX + 24.9];
+        b.add(worldUV(boxAt(side === 'w' ? 49.8 : ROAD, 0.13, side === 'w' ? ROAD : 49.8, x, -0.15, z), 11), COLORS.asphalt, 'asphalt');
+      }
+      this.flush(`outroads-${side}`, false);
+    }
+  }
+
   /** Low-detail silhouettes beyond the city edge so the haze has something to swallow. */
   skyline() {
     const rng = this.rng;
     const tones = ['#D8C7AE', '#CDBEA8', '#E2D4BE', '#C9B9A3', '#BFD0D9'];
     for (let i = 0; i < 260; i++) {
       const a = rng.range(Math.PI * 0.32, Math.PI * 1.68); // west half-ring, away from the sea
-      const r = rng.range(CITY_MAX + 25, CITY_MAX + 170);
+      const r = rng.range(CITY_MAX + 32, CITY_MAX + 170);
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r * 1.1;
       if (x > CITY_MAX - 10) continue;
+      if (Math.max(-x, Math.abs(z)) < CITY_MAX + 26) continue; // keep clear of the last row of houses
       const w = rng.range(6, 16);
       const tall = rng.chance(0.12);
       const h = tall ? rng.range(25, 55) : rng.range(6, 18);

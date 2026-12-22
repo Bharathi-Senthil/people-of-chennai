@@ -18,7 +18,18 @@ const MOTORISTS: HumanLook[] = [{ model: 'm-office' }, { model: 'w-formal' }, { 
 const RIDERS: HumanLook[] = [{ model: 'm-tee', top: '#2f6f8f' }, { model: 'm-shirt' }, { model: 'w-tee', top: '#b8433a' }];
 const PILLION: HumanLook[] = [{ model: 'm-tee', top: '#c9c2ae' }];
 
-interface Vehicle {
+/** Where a vehicle is once it has left its lane: someone is driving it, or it was left there. */
+export interface Pose {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  steer: number;
+  roll: number;
+  pitch: number;
+}
+
+export interface Vehicle {
   kind: Kind;
   index: number;
   axis: 'x' | 'z';
@@ -36,6 +47,8 @@ interface Vehicle {
   spin: number;
   pitch: number;
   phase: number;
+  /** Set while it is out of the traffic. */
+  free?: Pose;
 }
 
 /** Someone or something on the road that drivers must not hit. */
@@ -52,7 +65,7 @@ export class Traffic {
   readonly group = new THREE.Group();
   /** Models the library must have loaded first. */
   static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION, ...MOTORISTS].map((l) => l.model);
-  private vehicles: Vehicle[] = [];
+  readonly vehicles: Vehicle[] = [];
   private lanes = new Map<string, Vehicle[]>();
   private fleets = new Map<Kind, Fleet>();
 
@@ -107,7 +120,7 @@ export class Traffic {
     let gap = 200;
     let speed = v.top;
     for (const o of lane) {
-      if (o === v) continue;
+      if (o === v || o.free) continue;
       // Scooters slip past on the left of wider vehicles, but not past each other.
       if ((v.kind === 'scooter') !== (o.kind === 'scooter') && o.kind !== 'bus' && v.kind !== 'bus') continue;
       const d = o.s - v.s;
@@ -170,6 +183,7 @@ export class Traffic {
     for (const f of this.fleets.values()) f.begin();
     for (const lane of this.lanes.values()) {
       for (const v of lane) {
+        if (v.free) continue;
         const [gap, lead] = this.ahead(v, lane, people);
         const pull = PULL[v.kind];
         const want = 1.6 + Math.max(0, v.v * 1.0 + (v.v * (v.v - lead)) / (2 * Math.sqrt(pull * 2.6)));
@@ -181,13 +195,14 @@ export class Traffic {
       }
     }
     for (const v of this.vehicles) {
+      if (v.free) continue;
       const step = v.v * dt;
       v.s += step;
       v.spin += step;
       if (v.s > v.max) {
         // Back to the start of the road, once there is room; until then it waits out of sight.
         const lane = this.lanes.get(`${v.axis}${v.road}${v.dir}`)!;
-        if (lane.some((o) => o !== v && o.s < v.min + 16)) {
+        if (lane.some((o) => o !== v && !o.free && o.s < v.min + 16)) {
           v.s = v.max;
           v.v = 0;
         } else v.s = v.min;
@@ -199,8 +214,8 @@ export class Traffic {
     const eye = camera?.position;
     const near = (v: Vehicle) => {
       if (!eye) return true;
-      const at = v.s * v.dir;
-      return Math.hypot((v.axis === 'x' ? at : v.lane) - eye.x, (v.axis === 'x' ? v.lane : at) - eye.z) < 48;
+      const p = this.place(v);
+      return Math.hypot(p.x - eye.x, p.z - eye.z) < 48;
     };
     for (const v of this.vehicles) if (near(v)) this.draw(v, camera);
     for (const f of this.fleets.values()) f.endNear();
@@ -208,7 +223,97 @@ export class Traffic {
     for (const f of this.fleets.values()) f.commit();
   }
 
+  private spot = { x: 0, z: 0, heading: 0 };
+  /** Position and heading on the ground. The result is reused by the next call. */
+  place(v: Vehicle) {
+    const p = this.spot;
+    if (v.free) {
+      p.x = v.free.x;
+      p.z = v.free.z;
+      p.heading = v.free.heading;
+    } else {
+      const at = v.s * v.dir;
+      p.x = v.axis === 'x' ? at : v.lane;
+      p.z = v.axis === 'x' ? v.lane : at;
+      p.heading = v.axis === 'x' ? (v.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : v.dir > 0 ? 0 : Math.PI;
+    }
+    return p;
+  }
+
+  fleet(v: Vehicle) {
+    return this.fleets.get(v.kind)!;
+  }
+
+  lookOfDriver(v: Vehicle): HumanLook {
+    const options = v.kind === 'auto' || v.kind === 'bus' ? DRIVERS : v.kind === 'scooter' ? RIDERS : MOTORISTS;
+    return options[v.index % options.length];
+  }
+
+  halfWidth(v: Vehicle) {
+    return v.kind === 'bus' ? 1.25 : v.kind === 'scooter' ? 0.32 : v.kind === 'auto' ? 0.66 : 0.85;
+  }
+
+  /** The nearest vehicle you could climb into from here: beside you and not going fast. */
+  within(pos: { x: number; z: number }, reach: number): Vehicle | null {
+    let best: Vehicle | null = null;
+    let bestD = reach;
+    for (const v of this.vehicles) {
+      if (v.v > 4) continue;
+      const p = this.place(v);
+      const dx = pos.x - p.x;
+      const dz = pos.z - p.z;
+      const along = Math.abs(dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) - this.fleet(v).length / 2;
+      const across = Math.abs(dx * Math.cos(p.heading) - dz * Math.sin(p.heading)) - this.halfWidth(v);
+      const d = Math.hypot(Math.max(0, along), Math.max(0, across));
+      if (d < bestD) {
+        best = v;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** Takes a vehicle out of the traffic; its people get out. */
+  take(v: Vehicle) {
+    const p = this.place(v);
+    v.free ??= { x: p.x, y: 0, z: p.z, heading: p.heading, steer: 0, roll: 0, pitch: 0 };
+    this.fleet(v).empty.add(v.index);
+    return v.free;
+  }
+
+  /** Vehicles left behind go back to work once you are far away. */
+  reclaim(pos: { x: number; z: number }, except: Vehicle | null) {
+    for (const v of this.vehicles) {
+      if (!v.free || v === except || Math.hypot(v.free.x - pos.x, v.free.z - pos.z) < 130) continue;
+      v.free = undefined;
+      v.s = v.max;
+      v.v = v.a = v.pitch = 0;
+      this.fleet(v).empty.delete(v.index);
+    }
+  }
+
+  /** Points along vehicles that are out of their lanes, for the other drivers to avoid. */
+  strays(): Obstacle[] {
+    const list: Obstacle[] = [];
+    for (const v of this.vehicles) {
+      if (!v.free) continue;
+      const h = this.fleet(v).length / 2 - 0.4;
+      for (const k of h > 2.5 ? [-1, -0.33, 0.33, 1] : h > 1 ? [-1, 0, 1] : [0]) list.push({ x: v.free.x + Math.sin(v.free.heading) * h * k, z: v.free.z + Math.cos(v.free.heading) * h * k });
+    }
+    return list;
+  }
+
   private draw(v: Vehicle, camera: THREE.Camera | null) {
+    if (v.free) {
+      const f = v.free;
+      this.p.set(f.x, f.y, f.z);
+      if (!this.seen(camera)) return;
+      this.one.setScalar(1);
+      this.base.compose(this.p, this.q.setFromEuler(this.e.set(0, f.heading, v.kind === 'scooter' ? f.roll : 0, 'YXZ')), this.one);
+      this.body.compose(this.p, this.q.setFromEuler(this.e.set(f.pitch, f.heading, f.roll, 'YXZ')), this.one);
+      this.fleet(v).add(v.index, this.base, this.body, v.spin, f.steer);
+      return;
+    }
     const shake = Math.min(1, v.v / 5);
     // Road roughness, and an auto's engine at idle.
     const bounce = (Math.sin(v.s * 1.9 + v.phase) * 0.006 + Math.sin(v.s * 0.7) * 0.008) * shake + (v.kind === 'auto' && v.v < 0.5 ? Math.sin(v.phase * 60) * 0.0012 : 0);
@@ -224,23 +329,36 @@ export class Traffic {
     this.fleets.get(v.kind)!.add(v.index, this.base, this.body, v.spin);
   }
 
-  /** Pushes a walker or cyclist out of vehicles. */
-  resolve(pos: { x: number; z: number }, r: number) {
+  /** Pushes a walker, cyclist or another vehicle's bumper out of vehicles. Returns how deep it was. */
+  resolve(pos: { x: number; z: number }, r: number, except: Vehicle | null = null) {
+    let deep = 0;
     for (const v of this.vehicles) {
-      const at = v.s * v.dir;
-      const hl = this.fleets.get(v.kind)!.length / 2 + r;
-      const hw = (v.kind === 'bus' ? 1.25 : v.kind === 'scooter' ? 0.3 : v.kind === 'auto' ? 0.66 : 0.85) + r;
-      const along = (v.axis === 'x' ? pos.x : pos.z) - at;
-      const across = (v.axis === 'x' ? pos.z : pos.x) - v.lane;
+      if (v === except) continue;
+      const p = this.place(v);
+      const dx = pos.x - p.x;
+      const dz = pos.z - p.z;
+      const hl = this.fleet(v).length / 2 + r;
+      if (Math.abs(dx) > hl + 2 || Math.abs(dz) > hl + 2) continue;
+      const hw = this.halfWidth(v) + r;
+      const sin = Math.sin(p.heading);
+      const cos = Math.cos(p.heading);
+      const along = dx * sin + dz * cos;
+      const across = dx * cos - dz * sin;
       if (Math.abs(along) >= hl || Math.abs(across) >= hw) continue;
       const da = hl - Math.abs(along);
       const dc = hw - Math.abs(across);
+      deep = Math.max(deep, Math.min(da, dc));
       if (dc <= da) {
-        if (v.axis === 'x') pos.z += Math.sign(across || 1) * dc;
-        else pos.x += Math.sign(across || 1) * dc;
-      } else if (v.axis === 'x') pos.x += Math.sign(along) * da;
-      else pos.z += Math.sign(along) * da;
+        const k = Math.sign(across || 1) * dc;
+        pos.x += cos * k;
+        pos.z -= sin * k;
+      } else {
+        const k = Math.sign(along) * da;
+        pos.x += sin * k;
+        pos.z += cos * k;
+      }
     }
+    return deep;
   }
 }
 

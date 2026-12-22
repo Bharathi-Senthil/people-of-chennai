@@ -59,6 +59,10 @@ try {
   await sleep(800);
   await page.screenshot({ path: join(out, '02-play.png') });
 
+  // First visit shows the controls once.
+  check(await page.locator('#help').isVisible(), 'controls shown on the first visit');
+  await page.locator('#help-ok').click();
+
   const district = await page.locator('#district').textContent();
   check(district === 'Mylapore', `spawned in Mylapore (got "${district}")`);
 
@@ -80,6 +84,29 @@ try {
   await page.screenshot({ path: join(out, '03-ride-handlebars.png') });
   await page.keyboard.press('KeyF');
   check(!(await poc()).riding, 'F gets off again');
+
+  // Stand beside whatever is nearest on the road, take it, drive it, and get out.
+  await page.evaluate(() => window.__poc('beside'));
+  await page.keyboard.press('KeyF');
+  const kind = (await poc()).driving;
+  check(!!kind, `F takes a vehicle from the traffic (${kind})`);
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => window.__poc().speed > 3, null, { timeout: 60_000 }).catch(() => {});
+  await page.keyboard.up('KeyW');
+  check((await poc()).speed > 1.5, `it drives (${(await poc()).speed.toFixed(1)} m/s)`);
+  await page.screenshot({ path: join(out, '03-drive.png') });
+  await page.keyboard.press('KeyF');
+  check(!(await poc()).driving, 'F gets out');
+
+  // Map: opens, a tap sets a route, closes.
+  await page.keyboard.press('KeyM');
+  await page.locator('#map').waitFor({ state: 'visible', timeout: 5000 });
+  await page.mouse.click(520, 120);
+  await page.locator('#map-route').waitFor({ state: 'visible', timeout: 10_000 });
+  await page.screenshot({ path: join(out, '03-map.png') });
+  await page.keyboard.press('KeyM');
+  await page.locator('#guide').waitFor({ state: 'visible', timeout: 10_000 });
+  check(true, 'map opens, sets a route and shows the distance');
 
   const w0 = await poc();
   await page.keyboard.down('KeyW');
@@ -120,6 +147,7 @@ try {
   await mob.locator('#enter').tap();
   await mob.waitForFunction(() => document.body.dataset.state === 'play', null, { timeout: 90_000 });
   await sleep(600);
+  await mob.locator('#help-ok').tap();
   check(await mob.locator('#stick-zone').isVisible(), 'phone: thumb-stick shown');
   const cdp = await phone.newCDPSession(mob);
   const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });

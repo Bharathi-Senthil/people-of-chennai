@@ -16,7 +16,11 @@
   with IK to seat people on vehicles. Never share a skeleton between meshes unless their bind matrices match.
 - Rendering: linear HDR into `core/post.ts`, which owns tone mapping. New materials go through `createMaterials`;
   `surfaced()` needs geometry in world space. Smooth everything with `damp`/`exp`, never a fixed lerp per frame.
-- Traffic: vehicles are instanced per kind (`Fleet`), near ones are added first because only they cast shadows.
+- Traffic: vehicles are instanced per kind (`Fleet`), near ones are added first because only they cast shadows. A vehicle
+  with `free` set has left its lane (driven or abandoned): `Drive` owns its pose, `Traffic.strays()` makes others avoid it.
+  Build close-up detail from `entities/parts.ts`; lettering goes on the decal sheet in `materials.ts` (plates use code 00).
+- MakeHuman's eye model has a cornea layer that must stay removed, or eyes render black. Vertex colour (1,1,1) marks eyes.
+- UI: glass panels, one accent colour, no all-caps. `body.touch` switches to the phone layout; check both.
 - Avoid coplanar faces (z-fighting flicker): offset overlapping boxes by a couple of cm or stop them short at corners.
   The sun's shadow camera is snapped to its texel grid; keep that when changing lights.
 - Static geometry goes through `MeshBuilder` (merged per material, vertex colours; city blocks are flushed in 2x2-block

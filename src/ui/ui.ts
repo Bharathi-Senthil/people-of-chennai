@@ -22,12 +22,15 @@ export class UI {
   private card = $('#card');
   private directory = $('#directory');
   private prompt = $('#prompt');
-  private hintTimer = 0;
+  private toastTimer = 0;
+  private help = $('#help');
 
   constructor() {
     $('#about-btn').addEventListener('click', () => ($('#about') as HTMLDialogElement).showModal());
     $('.close', this.card).addEventListener('click', () => this.closeCard());
     $('.close', this.directory).addEventListener('click', () => (this.directory.hidden = true));
+    $('#help-btn').addEventListener('click', () => (this.help.hidden = !this.help.hidden));
+    for (const q of ['.close', '#help-ok']) $(q, this.help).addEventListener('click', () => (this.help.hidden = true));
   }
 
   setProgress(fraction: number, text: string) {
@@ -71,20 +74,54 @@ export class UI {
     this.hero.classList.add('gone');
     setTimeout(() => (this.hero.hidden = true), 700);
     this.hud.hidden = false;
-    clearTimeout(this.hintTimer);
-    this.hintTimer = window.setTimeout(() => {
-      $('#hint').classList.add('faded');
-      $('#hint-touch').classList.add('faded');
-    }, 12000);
+    // First visit: show the controls once.
+    if (!localStorage.getItem('poc.helped')) {
+      localStorage.setItem('poc.helped', '1');
+      this.help.hidden = false;
+    }
   }
 
-  setDistrict(name: string) {
-    const el = $('#district');
-    if (el.textContent !== name) el.textContent = name;
+  get helpOpen() {
+    return !this.help.hidden;
+  }
+
+  closeHelp() {
+    this.help.hidden = true;
+  }
+
+  setWhere(district: string, street: string | null) {
+    const put = (el: HTMLElement, t: string) => el.textContent !== t && (el.textContent = t);
+    put($('#district'), district);
+    put($('#street'), street ?? '');
+  }
+
+  /** Distance to the destination, or null without one. */
+  setGuide(metres: number | null) {
+    const el = $('#guide');
+    el.hidden = metres === null;
+    if (metres !== null) {
+      const t = `${Math.round(metres / 5) * 5} m`;
+      const span = $('span', el);
+      if (span.textContent !== t) span.textContent = t;
+    }
+  }
+
+  toast(text: string) {
+    const el = $('#toast');
+    el.textContent = text;
+    el.classList.add('on');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => el.classList.remove('on'), 2600);
+  }
+
+  onSound(fn: () => boolean, muted: boolean) {
+    const b = $('#sound-btn');
+    b.classList.toggle('off', muted);
+    b.addEventListener('click', () => b.classList.toggle('off', fn()));
   }
 
   setMet(count: number, total: number) {
-    $('#met').innerHTML = `Met <b>${count}</b> / ${total}`;
+    $('#met span').innerHTML = `Met <b>${count}</b> / ${total}`;
   }
 
   onMetClick(fn: () => void) {
@@ -109,24 +146,29 @@ export class UI {
     $('#view').addEventListener('click', fn);
   }
 
-  /** near: the bicycle is within reach. */
-  setRide(state: 'away' | 'near' | 'riding') {
-    if (document.body.dataset.ride === state) return;
+  onHorn(fn: () => void) {
+    $('#horn').addEventListener('click', fn);
+  }
+
+  private ride = '';
+  /** What the main button does: get on or into `name`, get off, or nothing. */
+  setRide(state: 'away' | 'near' | 'riding', name = 'cycle') {
+    const key = `${state}:${name}`;
+    if (this.ride === key) return;
+    this.ride = key;
     document.body.dataset.ride = state;
     const b = $('#ride');
     b.hidden = state === 'away';
-    $('span', b).textContent = state === 'riding' ? 'Get off' : 'Ride the cycle';
-    $('#view').hidden = $('#speed').hidden = state !== 'riding';
-    if (state === 'riding') {
-      $('#hint-ride').classList.remove('faded');
-      setTimeout(() => $('#hint-ride').classList.add('faded'), 9000);
-    }
+    const twoWheels = name === 'cycle' || name === 'scooter';
+    $('span', b).textContent = state === 'riding' ? (twoWheels ? 'Get off' : 'Get out') : name === 'cycle' ? 'Ride the cycle' : `Take the ${name}`;
+    $('#view').hidden = $('#horn').hidden = $('#speed').hidden = state !== 'riding';
   }
 
-  setSpeed(kmh: number) {
+  setSpeed(kmh: number, top: number) {
     const el = $('#speed b');
     const t = String(Math.round(kmh));
     if (el.textContent !== t) el.textContent = t;
+    $('#speed .fill').style.strokeDasharray = `${Math.min(100, (kmh / top) * 100).toFixed(1)} 100`;
   }
 
   get cardOpen() {
