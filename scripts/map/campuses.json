@@ -22,5 +22,9 @@
   {"id": "zoho", "name": "Zoho and Estancia", "area": "Kattankulathur", "at": [12.8298, 80.05067], "floors": 8},
   {"id": "srm", "name": "SRM University", "area": "Kattankulathur", "at": [12.82322, 80.04496], "floors": 9},
   {"id": "airport", "name": "Chennai Airport", "area": "Meenambakkam", "at": [12.98098, 80.1641], "size": 16},
-  {"id": "phoenix", "name": "Phoenix Marketcity", "area": "Velachery", "at": [12.99137, 80.21672], "size": 40}
+  {"id": "phoenix", "name": "Phoenix Marketcity", "area": "Velachery", "at": [12.99137, 80.21672], "size": 40},
+  {"id": "veltech", "name": "Vel Tech University", "area": "Avadi", "at": [13.17693, 80.09792], "building": true, "floors": 4},
+  {"id": "hvf", "name": "HVF Estate", "area": "Avadi", "at": [13.1312, 80.1098], "size": 12},
+  {"id": "avadi", "name": "Avadi", "area": "High Road", "at": [13.1196, 80.1012], "size": 12},
+  {"id": "ambatturot", "name": "Ambattur", "area": "High Road", "at": [13.1139, 80.1528], "size": 12}
 ]

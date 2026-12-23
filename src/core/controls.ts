@@ -124,6 +124,8 @@ export class FollowCamera {
   pitch = 0.2;
   distance = 5.6;
   colliders?: Colliders;
+  /** Never further back than this: under a roof. */
+  limit = Infinity;
   readonly target = new THREE.Vector3();
   private smoothTarget = new THREE.Vector3();
   /** Distance actually used after pulling in for obstacles. */
@@ -155,13 +157,14 @@ export class FollowCamera {
 
   /** Longest distance (up to `distance`) along the view ray that stays outside obstacles. */
   private clearDistance(target: THREE.Vector3) {
-    if (!this.colliders) return this.distance;
+    const far = Math.min(this.distance, this.limit);
+    if (!this.colliders) return far;
     const d = this.dir();
     const step = 0.4;
-    for (let s = 1.2; s <= this.distance; s += step) {
+    for (let s = 1.2; s <= far; s += step) {
       if (this.colliders.occludes(target.x + d.x * s, target.y + d.y * s, target.z + d.z * s, 0.5, 3.5)) return Math.max(1.2, s - step);
     }
-    return this.distance;
+    return far;
   }
 
   /** Turns to whichever of these directions has the most room behind the target. */

@@ -2,13 +2,18 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { Person } from '../data/people';
 import { terrain } from '../world/terrain';
+import type { Colliders, Solid } from '../world/colliders';
 import type { Human } from './humans';
 
 /** A person standing in the city: body, name tag and an invisible click target. */
 export class Npc {
   readonly hit: THREE.Mesh;
   readonly label: CSS2DObject;
+  /** On the ground, wherever the body is drawn. */
   readonly position: THREE.Vector3;
+  /** Away on somebody's back seat. */
+  riding = false;
+  solid?: Solid;
   baseFacing: number;
   private tagEl: HTMLDivElement;
 
@@ -17,7 +22,8 @@ export class Npc {
     readonly character: Human,
     spot: { x: number; z: number; facing: number },
   ) {
-    this.position = this.character.root.position.set(spot.x, 0.1, spot.z);
+    this.position = new THREE.Vector3(spot.x, 0.1, spot.z);
+    this.character.root.position.copy(this.position);
     this.baseFacing = spot.facing;
     this.character.root.rotation.y = spot.facing;
     this.character.root.userData.npc = this;
@@ -53,11 +59,34 @@ export class Npc {
     this.character.root.rotation.y = facing;
   }
 
+  ride(colliders: Colliders) {
+    this.riding = true;
+    if (this.solid) colliders.remove(this.solid);
+    this.solid = undefined;
+  }
+
+  /** Back on their own feet somewhere new. */
+  stand(x: number, z: number, facing: number, colliders: Colliders) {
+    this.riding = false;
+    this.position.set(x, terrain.height(x, z), z);
+    this.character.root.position.copy(this.position);
+    this.turnTo(facing);
+    this.solid = colliders.addCentered(x, z, 0.5, 0.5, 2);
+  }
+
   setMet(met: boolean) {
     this.tagEl.classList.toggle('met', met);
   }
 
   update(dt: number, player: THREE.Vector3, camera: THREE.Camera) {
+    if (this.riding) {
+      this.position.copy(player);
+      this.character.root.visible = true;
+      this.label.visible = false;
+      this.character.update(dt, 0);
+      this.character.setDetail(camera.position.distanceTo(player));
+      return;
+    }
     const dx = player.x - this.position.x;
     const dz = player.z - this.position.z;
     const d = Math.hypot(dx, dz);
@@ -67,6 +96,7 @@ export class Npc {
       return;
     }
     this.position.y = terrain.height(this.position.x, this.position.z);
+    this.character.root.position.copy(this.position);
     const want = d < 9 ? Math.atan2(dx, dz) : this.baseFacing;
     const root = this.character.root;
     root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 3));

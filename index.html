@@ -42,6 +42,7 @@
       <button type="button" class="icon" id="about-btn" aria-label="About"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.6v.1" /></svg></button>
       <button type="button" class="icon" id="sound-btn" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10z" /><path class="waves" d="M15.5 9.200a4 4 0 0 1 0 5.600M18 6.800a7.4 7.4 0 0 1 0 10.4" /><path class="cross" d="M16 9.500l5 5M21 9.500l-5 5" /></svg></button>
       <button type="button" class="icon play-only" id="style-btn" aria-label="Change your look"><svg viewBox="0 0 24 24"><path d="M8.5 4.5L3.5 7.5l2 4 2-1v9h9v-9l2 1 2-4-5-3a3.5 3.5 0 0 1-7 0z" /></svg></button>
+      <button type="button" class="icon play-only" id="sky-btn" aria-label="Sky view"><svg viewBox="0 0 24 24"><path d="M3 13.5l18-8-6 15-3.5-5.5z" /></svg></button>
       <button type="button" class="icon play-only" id="help-btn" aria-label="Controls"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 10.500v.1M10.5 10.500v.1M14 10.500v.1M17.5 10.500v.1M8 14h8" /></svg></button>
     </nav>
 
@@ -61,7 +62,11 @@
       <div id="toast" role="status"></div>
       <button type="button" id="prompt" hidden><kbd>E</kbd><span>Say vanakkam to <b></b></span></button>
 
+      <div id="next" role="status" hidden></div>
+      <div id="keys" aria-hidden="true"><div class="pads"></div><div class="more"></div></div>
+
       <div id="actions">
+        <button type="button" id="offer" class="act" hidden><kbd>R</kbd><svg viewBox="0 0 24 24"><circle cx="8" cy="7.5" r="3" /><path d="M3 19c.4-4 2.2-6 5-6s4.6 2 5 6M18 8v8M14 12h8" /></svg><span>Offer a ride</span></button>
         <button type="button" id="view" class="act" hidden aria-label="Change view"><kbd>V</kbd><svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.500h7L17 8h3v10.500H4z" /><circle cx="12" cy="13" r="3.3" /></svg><span>View</span></button>
         <button type="button" id="horn" class="act" hidden aria-label="Horn"><kbd>H</kbd><svg viewBox="0 0 24 24"><path d="M4 10v4h3l9 4V6l-9 4zM19 9.500a4 4 0 0 1 0 5" /></svg><span>Horn</span></button>
         <button type="button" id="ride" class="act main" hidden><kbd>F</kbd><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.2" /><path d="M3.8 10.500l6.2.8M20.2 10.500l-6.2.8M12 14.200v6.2" /></svg><span>Ride</span></button>
@@ -82,19 +87,24 @@
       <h2>Controls</h2>
       <div class="for-keys">
         <h3>On foot</h3>
-        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> run <kbd>E</kbd> talk</p>
+        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys walk <kbd>Shift</kbd> run <kbd>E</kbd> talk</p>
         <h3>Riding and driving</h3>
         <p><kbd>F</kbd> your scooty, or any vehicle beside you</p>
-        <p><kbd>W</kbd> go <kbd>S</kbd> brake, reverse <kbd>A</kbd><kbd>D</kbd> steer</p>
+        <p><kbd>W</kbd> or <kbd>↑</kbd> go <kbd>S</kbd> or <kbd>↓</kbd> brake, reverse</p>
+        <p><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd> steer <kbd>R</kbd> offer a ride</p>
         <p><kbd>Space</kbd> handbrake</p>
-        <p><kbd>H</kbd> horn <kbd>V</kbd> view</p>
+        <p><kbd>H</kbd> horn <kbd>V</kbd> rider’s view</p>
+        <h3>Bus and metro</h3>
+        <p>Wait at a stop, or climb the stairs to a platform; <kbd>F</kbd> on and off</p>
         <h3>Anywhere</h3>
-        <p><kbd>M</kbd> map · drag to look · scroll to zoom</p>
+        <p><kbd>M</kbd> map <kbd>C</kbd> sky view · drag to look · scroll to zoom</p>
       </div>
       <div class="for-touch">
         <p><b>Left thumb</b> walks; push to the rim to run. When driving: up goes, back brakes, sideways steers.</p>
         <p><b>Drag</b> to look, <b>pinch</b> to zoom, <b>tap</b> someone to meet them.</p>
         <p>Stand beside your scooty, or any vehicle, and tap the <b>orange button</b>.</p>
+        <p>Stop beside someone and tap <b>Offer a ride</b>. Wait at a <b>bus stop</b>, or climb to a <b>metro</b> platform, to go by bus or train.</p>
+        <p>The <b>paper plane</b> shows the city from the sky.</p>
         <p>Tap the <b>small map</b> for the big one, then tap a place for directions.</p>
       </div>
       <button type="button" class="btn" id="help-ok">Got it</button>
@@ -144,7 +154,7 @@
       <h2>About</h2>
       <p>People of Chennai is a small Chennai to walk, ride and drive through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
       <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
-      <p class="muted">Streets, buildings and coastline are the real ones: map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Overture Maps Foundation (ODbL). Heights are estimated where the map has none. Also built with: MakeHuman people, 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
+      <p class="muted">Streets, buildings and coastline are the real ones: map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Overture Maps Foundation (ODbL). Heights are estimated where the map has none. Also built with: MakeHuman people, walking and running from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, created with funding from NSF EIA-0196217), 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
       <form method="dialog"><button class="btn">Back to the city</button></form>
     </dialog>
 

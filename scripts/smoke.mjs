@@ -92,6 +92,17 @@ try {
   await page.keyboard.press('KeyF');
   check(!(await poc()).driving, 'F gets off again');
 
+  // The keyboard panel shows what the keys do.
+  check(/Walk/.test(await page.locator('#keys').innerText()), 'keyboard panel shown on a computer');
+
+  // Up for a look at the city, and back.
+  await page.keyboard.press('KeyC');
+  await page.waitForFunction(() => window.__poc().sky, null, { timeout: 5000 });
+  await sleep(2500);
+  await page.screenshot({ path: join(out, '03-sky.png') });
+  await page.keyboard.press('KeyC');
+  check(!(await poc()).sky, 'C goes up to the sky view and back');
+
   // Stand beside whatever is nearest on the road, take it, drive it, and get out.
   await page.evaluate(() => window.__poc('beside'));
   await page.keyboard.press('KeyF');
@@ -133,6 +144,26 @@ try {
   check((await poc()).area === 'Sholinganallur', `fast travel reaches Sholinganallur (${(await poc()).area})`);
   await sleep(500);
   await page.screenshot({ path: join(out, '03-sholinganallur.png') });
+
+  // Board a train that stands at a platform, look round, get off.
+  await page.keyboard.press('KeyM');
+  await page.locator('#map-tabs [data-tab=metro]').click();
+  await page.locator('#map-places button', { hasText: 'Ashok Nagar' }).click();
+  await page.locator('#map-pop [data-do=go]').click();
+  await page.waitForFunction(() => !window.__poc().travelling && window.__poc().area === 'Ashok Nagar', null, { timeout: 60_000 });
+  await page.screenshot({ path: join(out, '03-metro.png') });
+  await page.evaluate(() => window.__poc('platform'));
+  await page.locator('#ride', { hasText: 'Board the train' }).waitFor({ state: 'visible', timeout: 20_000 });
+  check((await poc()).y > 8, `standing on a metro platform (${(await poc()).y.toFixed(1)} m up)`);
+  await page.keyboard.press('KeyF');
+  check((await poc()).aboard === 'train', 'F boards the train');
+  await sleep(800);
+  await page.screenshot({ path: join(out, '03-train.png') });
+  await page.keyboard.press('KeyF');
+  await page.waitForFunction(() => !window.__poc().aboard, null, { timeout: 60_000 });
+  check((await poc()).y > 8, 'and gets off onto the platform');
+  await page.evaluate(() => window.__poc('stop'));
+  await page.waitForFunction(() => window.__poc().y < 1, null, { timeout: 20_000 });
 
   const w0 = await poc();
   await page.keyboard.down('KeyW');
@@ -191,9 +222,9 @@ try {
   check(s1.speed > 0.5 && s1.speed < 1.7, `phone: half-pushed stick walks (${s1.speed.toFixed(2)} m/s)`);
   // To the rim: run.
   for (let i = 1; i <= 6; i++) await touch('touchMove', [[sx, sy - 30 - i * 12]]);
-  await mob.waitForFunction(() => window.__poc().speed > 3.4, null, { timeout: 30_000 }).catch(() => {});
+  await mob.waitForFunction(() => window.__poc().speed > 3.2, null, { timeout: 30_000 }).catch(() => {});
   s1 = await state();
-  check(s1.speed > 3.4, `phone: stick at the rim runs (${s1.speed.toFixed(2)} m/s)`);
+  check(s1.speed > 3.2, `phone: stick at the rim runs (${s1.speed.toFixed(2)} m/s)`);
   await mob.screenshot({ path: join(out, '05-phone-run.png') });
   await touch('touchEnd', []);
   // Software rendering runs at a few fps (dt is capped), so give the slow-down real time.

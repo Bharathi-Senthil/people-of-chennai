@@ -62,6 +62,26 @@ class Bvh:
         return self.names.index(name)
 
 
+class Cmu(Bvh):
+    """A recording from the CMU motion capture library (mocap.cs.cmu.edu), given 100STYLE's joint names and size."""
+    NAMES = {'LowerBack': 'Chest', 'Spine': 'Chest3', 'Spine1': 'Chest4', 'Neck1': 'Neck', 'Neck': 'Chest5', 'LHipJoint': 'LeftPelvis', 'RHipJoint': 'RightPelvis', 'LThumb': 'LeftThumb', 'RThumb': 'RightThumb'}
+    PARTS = {'UpLeg': 'Hip', 'Leg': 'Knee', 'Foot': 'Ankle', 'ToeBase': 'Toe', 'Shoulder': 'Collar', 'Arm': 'Shoulder', 'ForeArm': 'Elbow', 'Hand': 'Wrist'}
+
+    def __init__(self, path):
+        super().__init__(path)
+        def name(n):
+            for side in ('Left', 'Right'):
+                if n.startswith(side) and n[len(side):] in self.PARTS:
+                    return side + self.PARTS[n[len(side):]]
+            return self.NAMES.get(n, n)
+        self.names = [name(n) for n in self.names]
+        # The first frame is a T-pose. Bring the actor to the legs of the 100STYLE one, in centimetres.
+        k = 86.957947 / sum(np.linalg.norm(self.offset[self.index(j)]) for j in ('LeftKnee', 'LeftAnkle'))
+        self.offset = self.offset * k
+        self.root = self.root[1:] * k
+        self.local = self.local[1:]
+
+
 def fk(bvh, local, root):
     """Global rotations and joint positions."""
     g = np.zeros_like(local)

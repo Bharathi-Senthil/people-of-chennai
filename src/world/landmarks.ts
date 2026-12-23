@@ -515,6 +515,8 @@ const S: [number, number] = [0, 1];
 export const FRONT: Record<string, [number, number]> = {
   kapali: E, tank: E, parthasarathy: E, santhome: W, lighthouse: E, cathedral: W, stmarys: W, velankanni: E, vivekananda: E, senate: E, chepaukpalace: E, ripon: S, victoriahall: S,
   central: S, egmore: S, highcourt: S, fort: E, napier: [0.6, 0.8], valluvar: E, lic: S, museum: S, annamemorial: W, mgrmemorial: W, labour: W, gandhi: W, warmemorial: N, schmidt: E, stadium: E,
+  // Modern buildings, from their best-known side.
+  ambattur: [0.86, 0.5], tidel: S, olympia: [1, 0.12], wtc: [0.55, -0.83], dlf: [0.3, 1], tcs: [0.9, 0.45], veltech: [-0.35, 0.94],
 };
 
 const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo) => void> = {
@@ -578,20 +580,78 @@ const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo
     vimana(s, 16, -14, 6, 2, '#c98f2e');
     mandapam(s, 0, 6, 16, 14);
   },
-  /** The lighthouse is a triangular tower, banded red and white, 45.7 m tall. */
+  /**
+   * The lighthouse: a slim three-sided tower, five broad bands of red and white on the two faces towards the sea and plain
+   * ochre behind, pierced lattice up the middle of each face, a railed gallery, and the light on its iron stand. A round
+   * three-storey office leans against its foot. Corners are as mapped, relative to the outline's centre.
+   */
   lighthouse(b, c, m) {
     const s = new Site(b, c, m, E);
-    const bands = 11;
-    const h = 37.5 / bands;
-    for (let i = 0; i < bands; i++) {
-      s.add(new THREE.CylinderGeometry(4.3, 4.3, h, 3).translate(0, 2 + h * (i + 0.5), 0), i % 2 ? '#F4F1EA' : '#C22A24', 'flat');
-      for (let k = 0; k < 3; k++) s.add(new THREE.PlaneGeometry(1.1, 1.3).translate(0, 2 + h * (i + 0.55), 2.18).rotateY(Math.PI / 3 + (k * Math.PI * 2) / 3), '#26313a', 'window');
+    s.outline(5);
+    const at = (x: number, z: number) => new THREE.Vector2(m.x - 0.55 + x, m.z + 0.7 - z);
+    // Mapped triangle: west corner, east corner, north corner (metres east and north).
+    const tri = [at(1.0, -0.2), at(9.6, 2.1), at(3.2, 8.4)];
+    const mid = tri.reduce((a, p) => a.add(p), new THREE.Vector2()).divideScalar(3);
+    const H = 41;
+    for (let i = 0; i < 3; i++) {
+      const p = tri[i];
+      const q = tri[(i + 1) % 3];
+      const len = p.distanceTo(q);
+      const c0 = p.clone().add(q).divideScalar(2);
+      let n = new THREE.Vector2(q.y - p.y, p.x - q.x).normalize();
+      if (n.dot(c0.clone().sub(mid)) < 0) n = n.negate();
+      const w = new THREE.Matrix4().makeBasis(new THREE.Vector3(n.y, 0, -n.x), new THREE.Vector3(0, 1, 0), new THREE.Vector3(n.x, 0, n.y)).setPosition(c0.x, 0, c0.y);
+      const sea = n.x > -0.5; // the landward face is left plain
+      for (let k = 0; k < 5; k++) {
+        const [y0, y1] = [(H * k) / 5, (H * (k + 1)) / 5];
+        const col = !sea ? '#d99a62' : k % 2 ? '#f3efe8' : '#a5161c';
+        b.add(new THREE.PlaneGeometry(len + 0.02, y1 - y0).translate(0, (y0 + y1) / 2, 0), col, 'flat', w);
+        if (!sea) continue;
+        // Raised strips either side of the lattice.
+        for (const x of [-0.95, 0.95]) b.add(boxAt(0.22, y1 - y0, 0.24, x, y0, 0.05), col, 'flat', w);
+        for (let r = 0; r < 9; r++) for (const x of [-0.42, 0, 0.42]) {
+          const y = y0 + 0.35 + (r * (y1 - y0 - 0.5)) / 9;
+          b.add(boxAt(0.3, 0.55, 0.05, x, y, 0.03), '#2d2422', 'window', w);
+          b.add(boxAt(0.05, 0.56, 0.06, x, y, 0.05), col, 'flat', w).add(boxAt(0.3, 0.05, 0.06, x, y + 0.25, 0.05), col, 'flat', w);
+        }
+      }
+      // Corner posts.
+      b.add(boxAt(0.5, H, 0.5, p.x, 0, p.y), sea ? '#efe6dc' : '#d99a62', 'flat');
+      // Two galleries: the lower red and closed in with mesh, the upper white and open.
+      for (const [y, out, h, col] of [[H, 1.5, 1.4, '#8f1a1d'], [H + 3.1, 1.9, 0.35, '#f1f1ee']] as const) {
+        b.add(boxAt(len + out * 3.2, h, 0.35, 0, y, out), col, 'flat', w);
+        for (let x = -len / 2 - out * 1.5; x <= len / 2 + out * 1.5; x += 1.05) b.add(boxAt(0.06, 1.15, 0.06, x, y + h, out), '#e8eaea', 'metal', w);
+        for (const r of [0.4, 0.8, 1.15]) b.add(boxAt(len + out * 3.1, 0.05, 0.05, 0, y + h + r, out), '#e8eaea', 'metal', w);
+      }
+      b.add(boxAt(len, 3.1, 0.2, 0, H, -0.1), '#c9b8a6', 'flat', w).add(boxAt(len * 0.6, 1.4, 0.1, 0, H + 1.6, 0.05), '#26313a', 'window', w);
     }
-    s.add(cylAt(9, 9.2, 4.2, 0, 0, 0, 32), WHITE, 'smooth').add(cylAt(9.5, 9.5, 0.4, 0, 4.2, 0, 32), '#C22A24', 'smooth');
-    s.add(cylAt(5.4, 4.4, 0.8, 0, 39.5, 0, 24), WHITE, 'smooth').add(new THREE.TorusGeometry(5.3, 0.05, 6, 40).rotateX(Math.PI / 2).translate(0, 41.4, 0), '#8b929b', 'metal');
-    for (let i = 0; i < 20; i++) s.add(cylAt(0.03, 0.03, 1.1, Math.cos(i * 0.314) * 5.3, 40.3, Math.sin(i * 0.314) * 5.3, 5), '#8b929b', 'metal');
-    s.add(cylAt(1.7, 1.7, 2.8, 0, 40.3, 0, 20), '#cfe4ea', 'window').add(cylAt(0.6, 0.6, 1.8, 0, 40.7, 0, 14), '#fff3c4', 'glow').dome(0, 43.1, 0, 1.9, '#C22A24', { drum: 0.12 });
-    s.solid(18, 18, 0, 0, 45);
+    for (const [y, grow] of [[H + 0.02, 2.4], [H + 3.12, 2.9]]) {
+      const g = tri.map((p) => p.clone().sub(mid).multiplyScalar(1 + grow / 4.6).add(mid));
+      b.add(new THREE.ExtrudeGeometry(new THREE.Shape(g.map((p) => new THREE.Vector2(p.x, -p.y))), { depth: 0.3, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, y, 0), '#d9d3c8', 'concrete');
+    }
+    // The light: an iron stand narrowing to the lantern, with the radar bar on top.
+    const top = H + 3.4;
+    const P = (r: number, a: number, y: number) => new THREE.Vector3(mid.x + Math.cos(a) * r, y, mid.y + Math.sin(a) * r);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const n = ((i + 1) / 6) * Math.PI * 2;
+      for (const [r0, y0, r1, y1] of [[1.7, 0, 1.25, 2.2], [1.25, 2.2, 0.95, 4.2]]) {
+        b.add(limb(P(r0, a, top + y0), P(r1, a, top + y1), 0.07, 0.07, 6), '#e6e8e8', 'metal').add(limb(P(r0, a, top + y0), P(r1, n, top + y1), 0.045, 0.045, 5), '#e6e8e8', 'metal');
+        b.add(limb(P(r1, a, top + y1), P(r1, n, top + y1), 0.05, 0.05, 5), '#e6e8e8', 'metal');
+      }
+    }
+    b.add(cylAt(0.85, 0.85, 1.9, mid.x, top + 1.6, mid.y, 20), '#cfe4ea', 'window').add(cylAt(0.4, 0.4, 1.4, mid.x, top + 1.8, mid.y, 14), '#fff3c4', 'glow').add(cylAt(1.0, 1.05, 0.25, mid.x, top + 4.2, mid.y, 20), '#f1f1ee', 'smooth');
+    b.add(boxAt(3.4, 0.22, 0.3, mid.x, top + 5.1, mid.y), '#9a3b32', 'smooth').add(cylAt(0.06, 0.08, 1, mid.x, top + 4.4, mid.y, 8), '#8b929b', 'metal').add(cylAt(0.04, 0.05, 5.5, mid.x + 1.4, top, mid.y + 1.2, 6), '#c9ced1', 'metal');
+    // The round office, three floors, cream with white sun-breakers.
+    const o = at(-0.6, -0.9);
+    b.add(cylAt(7.3, 7.3, 12, o.x, 0, o.y, 40), '#e6cda4', 'flat');
+    for (let f = 0; f < 3; f++) {
+      b.add(cylAt(7.36, 7.36, 1.7, o.x, 1.2 + f * 3.9, o.y, 40), '#2b3b46', 'window').add(cylAt(7.75, 7.75, 0.3, o.x, 3.5 + f * 3.9, o.y, 40), '#f4f1ea', 'smooth');
+      for (let i = 0; i < 18; i++) b.add(boxAt(0.35, 2.3, 0.3, o.x + Math.cos(i * 0.349) * 7.4, 1 + f * 3.9, o.y + Math.sin(i * 0.349) * 7.4), '#f4f1ea', 'smooth');
+    }
+    b.add(new THREE.TorusGeometry(7.3, 0.05, 6, 48).rotateX(Math.PI / 2).translate(o.x, 13, o.y), '#e8eaea', 'metal');
+    for (let i = 0; i < 24; i++) b.add(cylAt(0.03, 0.03, 1.1, o.x + Math.cos(i * 0.2618) * 7.3, 12, o.y + Math.sin(i * 0.2618) * 7.3, 5), '#e8eaea', 'metal');
+    c.addShape(new Float32Array(tri.flatMap((p) => [p.x, p.y])), 46);
   },
   santhome: (b, c, m) => church(new Site(b, c, m, W, true), { tower: 27, spire: 20, nave: 13 }),
   cathedral: (b, c, m) => church(new Site(b, c, m, W, true), { tower: 24, spire: 18, portico: true, nave: 11 }),

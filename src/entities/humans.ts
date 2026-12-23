@@ -5,7 +5,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 /**
  * The city's people: MakeHuman bodies and clothes (CC0) carrying recorded human motion
- * (100STYLE, CC BY 4.0), built by scripts/people/. Each GLB holds a full-detail mesh, a light
+ * (CMU Graphics Lab for walking and running, 100STYLE, CC BY 4.0, for the rest), built by scripts/people/. Each GLB holds a full-detail mesh, a light
  * one for the distance, and its own clips.
  */
 export const MODELS = ['m-hero', 'm-tee', 'm-shirt', 'm-casual', 'm-veshti', 'm-office', 'w-saree', 'w-tee', 'w-kurti', 'w-formal'] as const;
@@ -24,8 +24,10 @@ export interface HumanLook {
 /** How someone walks when nobody is steering them. */
 export type Gait = 'Walk' | 'Phone' | 'Pockets';
 
-/** Ground covered by one full cycle (two steps) of each recorded clip, metres, for a 1.72 m body. */
-const STRIDE = { Walk: 1.19, Phone: 1.32, Pockets: 1.38, Run: 1.87 } as const;
+/** Ground covered by one full cycle (two steps) of each recorded clip, metres, for a 1.77 m body; build_people.py prints it. */
+const STRIDE = { Walk: 1.5, Phone: 1.35, Pockets: 1.4, Run: 2.56 } as const;
+/** The pace each clip was recorded at, m/s. */
+const PACE = { Walk: 1.33, Phone: 1.01, Pockets: 1.05, Run: 3.45 } as const;
 /** Speeds between which a walk turns into a run. */
 const RUN_FROM = 2.0;
 const RUN_FULL = 2.9;
@@ -144,9 +146,13 @@ export class Human {
   /** Bones as the clips left them, before `pose` moved anything. */
   private clean = new Map<THREE.Object3D, { q: THREE.Quaternion; p: THREE.Vector3 }>();
   private phase = Math.random();
+  /** Called as each foot comes down. */
+  onStep?: (running: number) => void;
   /** Smoothed blend state: 0 standing .. 1 moving, and 0 walking .. 1 running. */
   private moving = 0;
   private running = 0;
+  /** How long the steps are, 1 = as recorded. */
+  private step = 1;
   private waving = 0;
   private waveLeft = 0;
   /** The mesh with eyelids, and when they next close. */
@@ -184,6 +190,7 @@ export class Human {
     if (head) {
       model.updateMatrixWorld(true);
       this.height = head.getWorldPosition(new THREE.Vector3()).y + 0.2;
+      this.headRest.copy(head.matrixWorld);
     }
 
     this.mixer = new THREE.AnimationMixer(model);
@@ -202,18 +209,45 @@ export class Human {
   }
 
   private worn = new Map<string, THREE.Object3D>();
-  /** Puts something on the head (helmet, sunglasses), or takes it off with null. `make` is given the head bone's position in the person's space. */
-  wear(what: string, make: ((head: THREE.Vector3) => THREE.Object3D) | null) {
+  /** The head bone standing at ease, in the person's own space. */
+  private headRest = new THREE.Matrix4();
+
+  /** Middles of the eyes, left (+x) then right, and how far forward the eyeballs reach; head at ease. */
+  eyes() {
+    const sum = [new THREE.Vector3(), new THREE.Vector3()];
+    const n = [0, 0];
+    let front = -Infinity;
+    const head = this.bone('head');
+    this.root.updateWorldMatrix(true, true);
+    const v = new THREE.Vector3();
+    for (const o of this.near) {
+      const mesh = o as THREE.SkinnedMesh;
+      const c = mesh.geometry.attributes.color;
+      if (!c || (mesh.material as THREE.Material).name === 'hair') continue;
+      mesh.skeleton.update();
+      // From the skinned position now, back through the head bone, to where it sits when the head is level.
+      const back = this.headRest.clone().multiply(head.matrixWorld.clone().invert()).multiply(mesh.matrixWorld);
+      for (let i = 0; i < c.count; i++) {
+        if (Math.min(c.getX(i), c.getY(i), c.getZ(i)) < 0.95) continue;
+        mesh.getVertexPosition(i, v).applyMatrix4(back);
+        const k = v.x > 0 ? 0 : 1;
+        sum[k].add(v);
+        n[k]++;
+        front = Math.max(front, v.z);
+      }
+    }
+    return { left: sum[0].divideScalar(n[0] || 1), right: sum[1].divideScalar(n[1] || 1), front };
+  }
+
+  /** Puts something on the head (helmet, sunglasses), or takes it off with null. `make` gets the head bone's position with the head level. */
+  wear(what: string, make: ((head: THREE.Vector3, human: Human) => THREE.Object3D) | null) {
     this.worn.get(what)?.removeFromParent();
     this.worn.delete(what);
     if (make) {
       const head = this.bone('head');
-      this.root.updateWorldMatrix(true, true);
-      const inv = head.matrixWorld.clone().invert().multiply(this.root.matrixWorld);
-      const at = this.root.worldToLocal(head.getWorldPosition(new THREE.Vector3()));
-      const o = make(at);
+      const o = make(new THREE.Vector3().setFromMatrixPosition(this.headRest), this);
       o.matrixAutoUpdate = false;
-      o.matrix.copy(inv);
+      o.matrix.copy(this.headRest).invert();
       head.add(o);
       this.worn.set(what, o);
     }
@@ -256,19 +290,26 @@ export class Human {
     const wave = this.waveLeft > 0.35 && speed < 0.4 ? 1 : 0;
     this.waving += (wave - this.waving) * (1 - Math.exp(-dt * 7));
 
-    const size = this.height / 1.72;
-    const stride = THREE.MathUtils.lerp(STRIDE[this.gait], STRIDE.Run, this.running) * size * THREE.MathUtils.clamp(0.62 + speed * 0.42, 0.75, 1.1 + this.running * 0.1);
+    // Slower people take shorter steps as well as fewer. A short step is the recorded one eased towards standing, so the
+    // feet still move exactly as fast as the ground.
+    const size = this.height / 1.77;
+    const pace = THREE.MathUtils.lerp(PACE[this.gait], PACE.Run, this.running) * size;
+    this.step += (THREE.MathUtils.clamp((speed / pace) ** 0.4, 0.6, 1) - this.step) * (dt ? k : 1);
+    const stride = THREE.MathUtils.lerp(STRIDE[this.gait], STRIDE.Run, this.running) * size * this.step;
+    const was = this.phase;
     this.phase = (this.phase + (speed * dt) / stride) % 1;
+    if (this.onStep && speed > 0.3 && Math.floor(was * 2) !== Math.floor(this.phase * 2)) this.onStep(this.running);
 
     const a = this.act;
-    const still = 1 - this.moving;
+    const going = this.moving * this.step;
+    const still = 1 - going;
     a.Idle.setEffectiveWeight(still * (1 - this.waving));
     a.Wave.setEffectiveWeight(still * this.waving);
     for (const g of ['Walk', 'Phone', 'Pockets'] as const) {
-      a[g].setEffectiveWeight(g === this.gait ? this.moving * (1 - this.running) : 0);
+      a[g].setEffectiveWeight(g === this.gait ? going * (1 - this.running) : 0);
       a[g].time = this.phase * a[g].getClip().duration;
     }
-    a.Run.setEffectiveWeight(this.moving * this.running);
+    a.Run.setEffectiveWeight(going * this.running);
     a.Run.time = this.phase * a.Run.getClip().duration;
     // The mixer only rewrites bones whose value changed, so undo last frame's pose first.
     for (const [b, c] of this.clean) {

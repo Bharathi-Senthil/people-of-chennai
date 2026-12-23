@@ -1,7 +1,7 @@
 # People of Chennai
 
 The real Chennai in 3D, in the browser, at true scale: the old city from Fort St. George to Besant Nagar, and the IT
-corridors out to Siruseri, Porur, Ambattur and Kattankulathur, joined by their real roads. Streets, 335,000 building outlines, metro lines, rivers, parks and the coastline come from
+corridors out to Siruseri, Porur, Ambattur, Avadi and Kattankulathur, joined by their real roads. Streets, 378,000 building outlines, metro lines, rivers, parks and the coastline come from
 OpenStreetMap and Overture Maps; some thirty landmarks stand on their real footprints as our own models. Walk, ride or
 drive anywhere, and meet the designers, developers and makers who build the city.
 
@@ -33,6 +33,14 @@ scooter, car or bus in the traffic, and press **F** to take it (a stranger will 
 handbrake, **H** sounds the horn, **V** switches between chase and driver's views, and
 **F** gets out. On touch screens use the buttons and the thumb-stick: up to go, sideways to steer, back to brake.
 
+**Lifts:** stop beside someone on the scooty and press **R** to offer a ride; they say where they are going.
+
+**Bus and metro:** wait at any bus stop and a bus comes; **F** gets on, **F** again gets off at the next stop. Elevated metro stations
+can be walked into: stairs from the pavement, ticket hall, platforms; **F** boards a train that has stopped. At underground
+stations **F** at the entrance takes the next train.
+
+**Sky view:** **C** (or the paper plane) rises above the city; the same keys fly, **F** lands.
+
 **Map:** **M** (or tap the small map) opens the city map. Click anywhere for directions by
 road, pick a famous place, IT park or metro station to go straight there, or a person to visit them. Metro lines being
 built are dashed.
@@ -47,10 +55,11 @@ zoom, **tap** the ground to walk there or a person to meet them, and tap the
 
 ## How it's built
 
-Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds the city as compact tiles (33 MB in all;
+Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds the city as compact tiles (38 MB in all;
 a visitor downloads only what is near). As you move, a web worker turns tiles into geometry: painted walls and roofs out
 to about 1.2 km, and shops, balconies, sunshades, water tanks, kerbs, markings, lamps and trees within about 200 m.
-Heights are mostly missing from the map, so they are estimated; shop names and facades are invented.
+Heights are mostly missing from the map, so they are estimated; facades are invented. Shop names come from OpenStreetMap where they are
+mapped (4,800 of them); other shops only show their trade.
 
 Window, sign and railing textures are painted on canvases at load; walls, roads, sand, grass, bark and leaves
 use CC0 scans laid over the geometry in world space (`world/surfaces.ts`).
@@ -73,7 +82,9 @@ src/
     pack.ts                tile file format
     tiles.worker.ts        tiles to geometry, off the main thread
     tiles.ts               streaming around the viewer; what is underfoot
-    metro.ts               viaducts, stations and running trains; lines being built have no trains
+    metro.ts               viaducts, walkable stations and trains to ride; lines being built have no trains
+    towers.ts              famous modern buildings on their exact outlines (TIDEL, Olympia, Ambit, WTC, DLF, TCS, Vel Tech)
+    signboards.ts          real shop names; busstops.ts  real bus stops; floors.ts  surfaces above the ground
     greenery.ts            instanced trees, palms and street lights
     nature.ts              tree species and palms
     landmarks.ts           gopuram, lighthouse, basilica, Ripon, High Court, Central, stadium, Napier Bridge…
@@ -85,7 +96,7 @@ src/
                            and the facade/foliage shader tweaks
     colliders.ts           solid outlines in a hash grid
     terrain.ts             ground height and where one can go, for anything that moves
-  entities/                humans, player, NPCs, pedestrians, shades, seat + ik (posing riders),
+  entities/                humans, player, NPCs, pedestrians, shades, lift, seat + ik (posing riders),
                            parts (lamps, mirrors, plates…), vehicles (models), traffic (other
                            drivers), drive (you at the wheel), evicted (whose it was), cows
   data/people.ts           Person schema + sample profiles
@@ -100,8 +111,9 @@ src/
 ```bash
 pip install overturemaps pyarrow shapely numpy mapbox_earcut
 for t in building segment water land land_use infrastructure; do
-  overturemaps download --bbox=80.020,12.790,80.300,13.115 -f geoparquet --type=$t -o data/$t.parquet
+  overturemaps download --bbox=80.020,12.790,80.300,13.200 -f geoparquet --type=$t -o data/$t.parquet
 done
+python scripts/map/extract-osm.py tamil_nadu-latest.osm.pbf data   # shop names and bus stops
 python scripts/map/build-map.py data public/map
 ```
 
@@ -116,7 +128,8 @@ need this to change them:
 
 1. Python with `bpy`, `numpy` and `pillow`; the [MPFB](https://static.makehumancommunity.org/mpfb.html) extension
    installed as `bl_ext.user_default.mpfb`.
-2. A work folder with `mhdata/` (the unpacked `makehuman_system_assets_cc0.zip`) and `bvh/` (100STYLE recordings).
+2. A work folder with `mhdata/` (the unpacked `makehuman_system_assets_cc0.zip`) and `bvh/` (100STYLE recordings, and `35_01.bvh`, `35_20.bvh` from the
+   CMU library).
 3. `python scripts/people/build_people.py <work> <raw>` then `node scripts/people/optimise.mjs <raw>`.
 
 Textures: `python scripts/build-surfaces.py <ambientCG folders> <sky.hdr> public/textures`.

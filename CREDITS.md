@@ -3,7 +3,8 @@
 | Asset | Author | Licence | Where |
 |---|---|---|---|
 | Bodies, skin, hair and clothes (MakeHuman system assets) | [MakeHuman Community](https://static.makehumancommunity.org) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | `public/models/people/*.glb` |
-| Walk, run, phone, pockets, idle and wave motion ([100STYLE](https://zenodo.org/records/8127870)) | Ian Mason, Sebastian Starke, Taku Komura | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | animation clips inside `public/models/people/*.glb` |
+| Walk and run motion ([CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), BVH conversion by Bruce Hahne) | Carnegie Mellon University; created with funding from NSF EIA-0196217 | [Free for any use](https://github.com/una-dinosauria/cmu-mocap/blob/master/READMEFIRST.txt) | clips `Walk` and `Run` inside `public/models/people/*.glb` (subject 35) |
+| Phone, pockets, idle and wave motion ([100STYLE](https://zenodo.org/records/8127870)) | Ian Mason, Sebastian Starke, Taku Komura | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | animation clips inside `public/models/people/*.glb` |
 | Asphalt015, Plaster001, Concrete012, Bark012, Grass001, Ground054, LeafSet014, LeafSet024 | [ambientCG](https://ambientcg.com) | CC0 1.0 | `public/textures/*.webp` |
 | Kloofendal 48d Partly Cloudy (Pure Sky) | [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | CC0 1.0 | `public/textures/sky.webp`, `sky-env.hdr` |
 | Streets, buildings, water, parks, beach and coastline of central Chennai | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and [Overture Maps Foundation](https://overturemaps.org) (release 2026-12-16.0; some outlines from Google Open Buildings and Microsoft) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | `public/map/` |

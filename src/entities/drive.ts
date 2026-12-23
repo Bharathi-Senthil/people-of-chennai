@@ -36,7 +36,7 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 export const HANDLING: Record<Kind, Handling> = {
   auto: { name: 'auto', top: 15, reverse: 3, pull: 3.4, brake: 8, wheelbase: 1.88, lock: 0.62, grip: 6.2, roll: 0.012, squat: 0.008, distance: 6.2, height: 1.5, eye: V(0, 1.47, 0.15), out: -1.15 },
   scooter: { name: 'scooter', top: 19, reverse: 1.5, pull: 4.6, brake: 9, wheelbase: 1.26, lock: 0.55, grip: 7.6, roll: -0.085, squat: 0.006, distance: 4.8, height: 1.35, eye: V(0, 1.5, -0.06), out: 0.85 },
-  scooty: { name: 'scooty', top: 23, reverse: 1.5, pull: 5.4, brake: 10, wheelbase: 1.26, lock: 0.55, grip: 8, roll: -0.085, squat: 0.006, distance: 4.6, height: 1.35, eye: V(0, 1.5, -0.06), out: 0.85 },
+  scooty: { name: 'scooty', top: 23, reverse: 1.5, pull: 5.4, brake: 10, wheelbase: 1.26, lock: 0.55, grip: 8, roll: -0.085, squat: 0.006, distance: 4.6, height: 1.35, eye: V(0, 1.55, -0.03), out: 0.85 },
   car: { name: 'car', top: 27, reverse: 6, pull: 5.2, brake: 11, wheelbase: 2.58, lock: 0.56, grip: 8.6, roll: 0.0065, squat: 0.0055, distance: 6.6, height: 1.35, eye: V(-0.36, 1.29, -0.08), out: -1.4 },
   hatch: { name: 'hatchback', top: 24, reverse: 6, pull: 4.7, brake: 10, wheelbase: 2.34, lock: 0.58, grip: 8.2, roll: 0.0075, squat: 0.006, distance: 6.3, height: 1.4, eye: V(-0.36, 1.33, -0.08), out: -1.4 },
   bus: { name: 'bus', top: 17, reverse: 3, pull: 2.1, brake: 6.5, wheelbase: 5.8, lock: 0.6, grip: 5, roll: 0.012, squat: 0.004, distance: 14, height: 2.4, eye: V(-0.7, 2.15, 5.35), out: 1.9 },
@@ -59,6 +59,8 @@ export class Drive {
   /** Hides the driver's head for the view from the seat. */
   headless = false;
   throttle = 0;
+  /** Whoever is riding along on the back seat. */
+  passenger: Human | null = null;
 
   constructor(
     readonly vehicle: Vehicle,
@@ -111,6 +113,42 @@ export class Drive {
     this.carrier.position.copy(this.position);
     this.carrier.rotation.set(p.pitch, p.heading, p.roll);
     this.carrier.updateMatrixWorld(true);
+  }
+
+  /** Someone sits down on the back seat. */
+  board(h: Human) {
+    const seat = this.traffic.fleet(this.vehicle).seats[1];
+    if (!seat) return false;
+    this.passenger = h;
+    this.carrier.add(h.root);
+    h.root.position.set(0, 0, 0);
+    h.root.rotation.set(0, 0, 0);
+    const back = { ...seat };
+    h.pose = () => {
+      // Leans with the rider and looks past a shoulder into the bend.
+      back.look = -0.15 + this.pose.steer * 0.8;
+      sit(h, this.carrier, back);
+    };
+    h.wear('helmet', (head) => {
+      const b = new MeshBuilder();
+      helmet(b, head, '#2f5fa3');
+      return b.build(this.traffic.materials);
+    });
+    return true;
+  }
+
+  /** The passenger gets down on the left. Returns them and where they stand. */
+  alight() {
+    const h = this.passenger;
+    if (!h) return null;
+    this.passenger = null;
+    h.pose = undefined;
+    h.wear('helmet', null);
+    this.carrier.remove(h.root);
+    const p = this.pose;
+    const spot = { x: p.x + Math.cos(p.heading) * 1.1 - Math.sin(p.heading) * 0.5, z: p.z - Math.sin(p.heading) * 1.1 - Math.cos(p.heading) * 0.5 };
+    this.colliders.resolve(spot, 0.4);
+    return { human: h, ...spot, heading: p.heading };
   }
 
   /** go: -1..1 (brake, then reverse), turn: -1 left..1 right. */

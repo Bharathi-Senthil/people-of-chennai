@@ -188,17 +188,62 @@ export class UI {
   }
 
   private ride = '';
-  /** What the main button does: get on or into `name`, get off, or nothing. */
-  setRide(state: 'away' | 'near' | 'riding', name = '') {
-    const key = `${state}:${name}`;
+  /** What the main button does now, if anything; `how` one is getting about decides the other buttons. */
+  setRide(state: 'away' | 'near' | 'riding', label = '', how: 'drive' | 'aboard' | 'sky' = 'drive') {
+    const key = `${state}:${label}:${how}`;
     if (this.ride === key) return;
     this.ride = key;
     document.body.dataset.ride = state;
     const b = $('#ride');
     b.hidden = state === 'away';
-    const twoWheels = name === 'scooty' || name === 'scooter';
-    $('span', b).textContent = state === 'riding' ? (twoWheels ? 'Get off' : 'Get out') : name === 'scooty' ? 'Ride your scooty' : `Take the ${name}`;
-    $('#view').hidden = $('#horn').hidden = $('#speed').hidden = state !== 'riding';
+    $('span', b).textContent = label;
+    $('#view').hidden = $('#speed').hidden = state !== 'riding' || how === 'sky';
+    $('#horn').hidden = state !== 'riding' || how !== 'drive';
+    if (state !== 'riding') this.setAboard(null);
+  }
+
+  /** The next stop or station, while someone else drives. */
+  setAboard(text: string | null) {
+    const el = $('#next');
+    el.hidden = !text;
+    if (text && el.textContent !== text) el.textContent = text;
+  }
+
+  onOffer(fn: () => void) {
+    $('#offer').addEventListener('click', fn);
+  }
+
+  /** The lift button: its label, or null when there is nobody to ask. */
+  setOffer(text: string | null) {
+    const b = $('#offer');
+    b.hidden = !text;
+    const s = $('span', b);
+    if (text && s.textContent !== text) s.textContent = text;
+  }
+
+  onSky(fn: () => void) {
+    $('#sky-btn').addEventListener('click', fn);
+  }
+
+  private keysFor = '';
+  /** The keyboard panel: what the keys do right now, lit while held. */
+  setKeys(mode: 'walk' | 'ride' | 'drive' | 'aboard' | 'sky', down: Set<string>) {
+    const el = $('#keys');
+    if (this.keysFor !== mode) {
+      this.keysFor = mode;
+      const words: Record<typeof mode, [string, string, string, string, Array<[string, string]>]> = {
+        walk: ['Walk', 'Back', 'Left', 'Right', [['ShiftLeft', 'Shift · run'], ['KeyF', 'F · get on'], ['KeyC', 'C · sky view']]],
+        ride: ['Go', 'Brake', 'Left', 'Right', [['Space', 'Space · handbrake'], ['KeyV', 'V · rider’s view'], ['KeyR', 'R · offer a ride'], ['KeyH', 'H · horn']]],
+        drive: ['Go', 'Brake', 'Left', 'Right', [['Space', 'Space · handbrake'], ['KeyV', 'V · driver’s view'], ['KeyH', 'H · horn']]],
+        aboard: ['', '', '', '', [['KeyF', 'F · get off'], ['KeyV', 'V · front seat']]],
+        sky: ['Forward', 'Back', 'Left', 'Right', [['ShiftLeft', 'Shift · faster'], ['KeyF', 'F · land here'], ['KeyC', 'C · go back']]],
+      };
+      const [w, s, a, d, more] = words[mode];
+      const cap = (code: string, alt: string, letter: string, arrow: string, word: string) => (word ? `<div class="cap" data-code="${code} ${alt}"><b>${letter}</b><i>${arrow}</i><span>${word}</span></div>` : '');
+      $('.pads', el).innerHTML = `${cap('KeyW', 'ArrowUp', 'W', '↑', w)}<div>${cap('KeyA', 'ArrowLeft', 'A', '←', a)}${cap('KeyS', 'ArrowDown', 'S', '↓', s)}${cap('KeyD', 'ArrowRight', 'D', '→', d)}</div>`;
+      $('.more', el).innerHTML = more.map(([c, t]) => `<div class="cap wide" data-code="${c}"><span>${t}</span></div>`).join('');
+    }
+    for (const c of el.querySelectorAll<HTMLElement>('.cap')) c.classList.toggle('down', c.dataset.code!.split(' ').some((k) => down.has(k)));
   }
 
   setSpeed(kmh: number, top: number) {

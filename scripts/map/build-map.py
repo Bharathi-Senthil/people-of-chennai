@@ -2,7 +2,7 @@
 
 Usage: python build-map.py <dir with *.parquet> <outdir=public/map>
 Get the input with the `overturemaps` package (types building, segment, water, land, land_use, infrastructure):
-  overturemaps download --bbox=80.020,12.790,80.300,13.115 -f geoparquet --type=building -o building.parquet
+  overturemaps download --bbox=80.020,12.790,80.300,13.200 -f geoparquet --type=building -o building.parquet
 Data (c) OpenStreetMap contributors and Overture Maps Foundation, ODbL 1.0. The output stays under the ODbL.
 
 World frame: metres, origin at the Kapaleeshwarar temple, +x east, +z south. Everything is true to scale.
@@ -30,7 +30,7 @@ LAT0, LON0 = 13.03368, 80.26989
 KY = 110637.0  # metres per degree of latitude at 13 N (WGS84)
 KX = 111320.0 * math.cos(math.radians(LAT0)) * 1.00017
 HERE = os.path.dirname(os.path.abspath(__file__))
-BBOX = (80.0205, 12.8005, 80.2995, 13.1145)
+BBOX = (80.0205, 12.8005, 80.2995, 13.1995)
 TILE = 256
 PACK = 4  # tiles per side in one file
 Q = 100  # units per metre inside a tile
@@ -67,7 +67,11 @@ def read(name):
     out = []
     clip = box(*BBOX)
     shapely.prepare(COVER)
-    for r in pq.read_table(os.path.join(SRC, name + '.parquet')).to_pylist():
+    rows = {}
+    for folder in SRC.split(','):  # several downloads may be joined with commas
+        for r in pq.read_table(os.path.join(folder, name + '.parquet')).to_pylist():
+            rows.setdefault(r['id'], r)
+    for r in rows.values():
         g = shapely.from_wkb(r['geometry'])
         if g.geom_type in ('Polygon', 'MultiPolygon') and g.area > 1e-3:
             g = shapely.make_valid(g).intersection(clip.buffer(.004))
@@ -487,6 +491,34 @@ def main():
         near = G['roads_t'].query_nearest(g.centroid if 'area' in m else p, max_distance=400)
         marks.append(rec)
         print(m['id'], rec['x'], rec['z'], rec.get('long'), rec.get('short'), rec.get('angle'))
+    # --- famous buildings with a model of their own: exact outlines, one or many to a site ------------------------------
+    sites = []
+
+    def footprint(g):
+        g = shapely.geometry.polygon.orient(g.simplify(.35), 1)
+        rr = np.asarray(g.minimum_rotated_rectangle.exterior.coords)[:4]
+        a, b = rr[1] - rr[0], rr[2] - rr[1]
+        if np.hypot(*a) < np.hypot(*b):
+            a, b = b, a
+        c = rr.mean(0)
+        return dict(x=round(float(c[0]), 2), z=round(float(c[1]), 2), long=round(float(np.hypot(*a)), 2), short=round(float(np.hypot(*b)), 2), angle=round(math.atan2(a[1], a[0]), 4),
+                    shape=[[round(float(u - c[0]), 2), round(float(v - c[1]), 2)] for u, v in np.asarray(g.exterior.coords)[:-1]])
+
+    for m in json.load(open(os.path.join(HERE, 'sites.json'))):
+        found = []
+        for la, lo in m.get('at', []):
+            p = Point(xz(lo, la))
+            found.append(min((q for r, g in build for q in polys(g, 40) if q.distance(p) < 20), key=lambda q: (q.distance(p), q.centroid.distance(p))))
+        if 'within' in m:
+            la, lo, radius, least = m['within']
+            p = Point(xz(lo, la))
+            zone = min((q for r, g in use for q in polys(g) if q.distance(p) < 12 and q.area > 5000), key=lambda q: (q.distance(p), q.area)).buffer(3)
+            found += [q for r, g in build for q in polys(g, least) if q.centroid.distance(p) < radius and zone.contains(q.centroid)]
+        sites.append(dict(id=m['id'], parts=[footprint(q) for q in found]))
+        cleared += [q.buffer(.5) for q in found]
+        if 'clear' in m:  # a forecourt with something of ours on it
+            cleared.append(Point(xz(m['clear'][1], m['clear'][0])).buffer(m['clear'][2]))
+        print('site', m['id'], len(found), [round(q.area) for q in found][:12])
     clear = unary_union(cleared)
     shapely.prepare(clear)
 
@@ -501,6 +533,7 @@ def main():
             g = min(cand, key=lambda q: (q.distance(p), q.area))
             offices.append((g.buffer(4), m['floors']))
             rec['floors'] = m['floors']
+            G.setdefault('zones', []).append(g)
             inside = [q for r, b in build if b.intersects(g) for q in polys(b, 300) if g.buffer(4).contains(q.centroid)]
             if inside:  # stand back from the biggest block
                 big = max(inside, key=lambda q: q.area)
@@ -512,6 +545,7 @@ def main():
         if r['class'] == 'commercial' and ('it park' in nm or 'tech' in nm or 'info' in nm or 'cognizant' in nm):
             offices += [(q, 8) for q in polys(g, 1000)]
     office_t = STRtree([o[0] for o in offices])
+    learned = STRtree([g for r, g in use if r['class'] in ('university', 'college', 'school', 'hospital', 'military') and g.geom_type != 'Point'] + [Point(xz(80.0985, 13.1772)).buffer(420)])
 
     # --- buildings: heights are mostly unmapped, so they are estimated from size and street ------------------------
     G['buildings'] = []
@@ -549,7 +583,7 @@ def main():
                 kind = 3
                 if not r['num_floors']:
                     floors = max(3, at_work[0][1] + int(u * 5) - 2 - (3 if a < 700 else 0))
-            elif cls in civic:
+            elif cls in civic or a > 60 and (len(learned.query(c, predicate='within')) or len(office_t.query(c, predicate='within'))):
                 kind = 4
             elif a > 2600 or cls in ('industrial', 'warehouse', 'garage'):
                 kind = 5
@@ -618,6 +652,74 @@ def main():
         open(os.path.join(OUT, f't_{px}_{pz}.bin'), 'wb').write(data)
     print('packs', len(packs), 'MB', round(size / 1e6, 2))
 
+    # --- shop names: each on the street wall of the building it is in ----------------------------------------------------
+    fronts = STRtree([b[0] for b in G['buildings']])
+    walls_t = STRtree([r[0] for r in G['roads'] if r[1] not in FOOT and r[1] not in ('rail', 'runway')])
+    ways = [r for r in G['roads'] if r[1] not in FOOT and r[1] not in ('rail', 'runway')]
+    signs, used = [], defaultdict(list)
+    for lo, la, what, name in json.load(open(os.path.join(SRC.split(',')[0], 'pois.json'))):
+        p = Point(xz(lo, la))
+        if not COVER.contains(p):
+            continue
+        near = [i for i in fronts.query(p.buffer(22)) if G['buildings'][i][0].distance(p) < 20]
+        if not near:
+            continue
+        i = min(near, key=lambda i: G['buildings'][i][0].distance(p))
+        c = np.asarray(shapely.geometry.polygon.orient(G['buildings'][i][0].simplify(.35), 1).exterior.coords)
+        best = None
+        for a, b in zip(c, c[1:]):
+            ln = float(np.hypot(*(b - a)))
+            if ln < 2.4:
+                continue
+            m = Point(*(a + b) / 2)
+            out = np.array([(b - a)[1], -(b - a)[0]]) / ln
+            j = walls_t.query_nearest(Point(*((a + b) / 2 + out * 2)), max_distance=40)
+            d = ways[j[0]][0].distance(Point(*((a + b) / 2 + out * 2))) if len(j) else 60
+            score = d + LineString([a, b]).distance(p) * .7 - min(ln, 12) * .3
+            if best is None or score < best[0]:
+                best = (score, a, b, ln, out)
+        if not best:
+            continue
+        _, a, b, ln, out = best
+        width = min(ln - .3, 5.2)
+        s = float(np.clip(np.dot(np.array([p.x, p.y]) - a, b - a) / ln, width / 2 + .1, ln - width / 2 - .1))
+        # Neighbours on one wall stand side by side, then one above the other.
+        row, taken = 0, used[(i, round(float(a[0]), 1), round(float(a[1]), 1))]
+        spots = [s] + [v for k in range(1, 9) for v in (s + k * width, s - k * width) if width / 2 <= v <= ln - width / 2]
+        floors = G['buildings'][i][1]
+        place = next(((v, r) for r in range(min(3, floors)) for v in spots if all(q[1] != r or abs(q[0] - v) >= width * .98 for q in taken)), None)
+        if place is None:
+            continue
+        s, row = place
+        taken.append(place)
+        q = a + (b - a) * s / ln
+        signs.append([round(float(q[0]), 1), round(float(q[1]), 1), round(math.atan2(out[0], out[1]), 2), round(width, 1), row, what, name])
+    json.dump(signs, open(os.path.join(OUT, 'signs.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+    print('signs', len(signs))
+
+    # --- bus stops: on the left of the road, a distance along one directed edge ------------------------------------------
+    wide = [i for i, q in enumerate(edges) if q[2] in {CLASS[c] for c in ('trunk', 'primary', 'secondary', 'tertiary')} and LineString(q[6]).length > 14]
+    lines_t = STRtree([LineString(edges[i][6]) for i in wide])
+    stops_out, seen = [], []
+    for lo, la, name in json.load(open(os.path.join(SRC.split(',')[0], 'busstops.json'))):
+        p = Point(xz(lo, la))
+        j = lines_t.query_nearest(p, max_distance=30)
+        if not len(j) or not COVER.contains(p):
+            continue
+        i = wide[int(j[0])]
+        line = LineString(edges[i][6])
+        s = float(np.clip(line.project(p), 7, line.length - 7))
+        a, b = line.interpolate(s - 1), line.interpolate(s + 1)
+        left = (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x) > 0  # x east, z south
+        back = not left and not edges[i][3]
+        d = i * 2 + (1 if back else 0)
+        if any(abs(p.x - q[0]) + abs(p.y - q[1]) < 45 and q[2] == name for q in seen):
+            continue
+        seen.append((p.x, p.y, name))
+        stops_out.append([d, round(line.length - s if back else s, 1), name])
+    json.dump(stops_out, open(os.path.join(OUT, 'busstops.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+    print('bus stops', len(stops_out))
+
     # --- street network -----------------------------------------------------------------------------------------------
     blob = bytearray(struct.pack('<II', len(nodes), len(edges)))
     blob += (np.round(np.array(nodes) * 10)).astype(np.int32).tobytes()  # 10 cm
@@ -645,7 +747,7 @@ def main():
         return [[int(round(v)) for q in np.asarray(p.exterior.coords)[:-1] for v in q] for p in polys(u, least)]
     meta = dict(
         origin=[LAT0, LON0], scale=[KX, KY], tile=TILE, pack=PACK, bounds=[round(x0), round(z0), round(x1), round(z1)],
-        campuses=campuses, metro=dict(lines=tracks, stations=stops), cover=outline([COVER], 20, 1000),
+        campuses=campuses, sites=sites, metro=dict(lines=tracks, stations=stops), cover=outline([COVER], 20, 1000),
         packs=[f'{a}_{b}' for a, b in packs], names=names, landmarks=marks,
         coast=dict(z0=float(zs[0]), step=16, x=[round(float(v), 1) for v in coast]),
         water=outline(G['water'], 3, 150), park=outline(G['park'] + G['pitch'], 3, 250), sand=outline(G['sand'], 3, 300),

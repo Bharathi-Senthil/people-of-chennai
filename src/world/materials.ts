@@ -423,12 +423,12 @@ function shopAtlas() {
   }, 256);
 }
 
-/** Made-up shop names for the signboards (16 rows of one atlas). */
+/** Boards for shops whose name nobody has mapped: just the trade (16 rows of one atlas). Real names are in signboards.ts. */
 export const SHOP_NAMES = [
-  'Selvi Stores', 'Thendral Textiles', 'Arul Medicals', 'Malar Flowers',
-  'Ganesh Hardwares', 'Vel Mobiles', 'Kaveri Sweets', 'Nila Opticals',
-  'Anbu Tiffin Centre', 'Meena Fancy Store', 'Raja Xerox', 'Kannan Bakery',
-  'Surya Electricals', 'Ponni Rice Mandi', 'Muthu Tailors', 'Kavitha Silks',
+  'Provision Store', 'Textiles', 'Medicals', 'Fresh Flowers',
+  'Hardwares', 'Mobile Service', 'Sweets & Snacks', 'Opticals',
+  'Tiffin Centre', 'Fancy Store', 'Xerox & Print', 'Bakery',
+  'Electricals', 'Rice Mandi', 'Tailors', 'Tea Stall',
 ];
 
 /** Signboard atlas: one row per shop. Drawn once the display font has loaded. */

@@ -885,13 +885,14 @@ C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)  # BVH (Y up, faces +Z) 
 def load_clips():
     f = os.path.join(WORK, 'bvh')
     spec = {
-        'Walk': ('Neutral_FW', (327, 7445), (.8, 1.3), True, .97), 'Run': ('Rushed_FR', (399, 2724), (.5, .9), True, 2.75),
+        # An unhurried walk and a relaxed run (CMU subject 35), whose loops close to within 2-3 cm.
+        'Walk': ('35_01', (14, 356), (.95, 1.25), True, 1.2), 'Run': ('35_20', (14, 162), (.62, .86), True, 3),
         'Phone': ('OnPhoneLeft_FW', (411, 6955), (.8, 1.35), True, .93), 'Pockets': ('HandsInPockets_FW', (421, 6936), (.8, 1.35), True, .95),
         'Idle': ('Neutral_ID', (655, 1555), (4, 7), False, 0), 'Wave': ('Waving_ID', (471, 1243), (2, 3.5), False, 0),
     }
     for name, (file, cut, sec, moving, fast) in spec.items():
         print(name)
-        b = mocap.Bvh(os.path.join(f, file + '.bvh'))
+        b = (mocap.Cmu if file[0].isdigit() else mocap.Bvh)(os.path.join(f, file + '.bvh'))
         g, root, speed = mocap.loop(b, *cut, sec, moving, min_speed=fast, balanced=name in ('Walk', 'Run'))
         # Bring the actor's stoop to an everyday posture: ease the trunk, then level the gaze.
         pitch = lambda j: np.degrees(np.arctan2(g[:, j, 2, 1], g[:, j, 1, 1])).mean()  # 0 = upright, + = leaning forward
@@ -906,6 +907,9 @@ def load_clips():
             fix = mocap._axis('X', np.array([target - np.degrees(np.arctan2(-g[:, j, 1, 2], g[:, j, 2, 2])).mean()]))[0]
             g[:, j] = fix @ g[:, j]
         print(f'  trunk pitch {lean:.0f} -> {want}')
+        # Height of the hips when standing straight: ankle, leg, and the drop from the hips to the leg.
+        ankles = mocap.fk(b, b.local, b.root)[1][:, [b.index('LeftAnkle'), b.index('RightAnkle')], 1]
+        b.stand = 86.957947 + 9.69983 + 1.292898 if type(b) is mocap.Bvh else 86.957947 - b.offset[b.index('LeftHip')][1] + np.percentile(ankles, 4)
         CLIPS[name] = (b, g, root, speed)
 
 
@@ -928,7 +932,8 @@ def animate(rig):
     thigh = (bones['thigh_l'].head_local - bones['calf_l'].head_local).length + (bones['calf_l'].head_local - bones['foot_l'].head_local).length
     for clip, (bvh, g, root, speed) in CLIPS.items():
         scale = thigh / (np.linalg.norm(bvh.offset[bvh.index('LeftKnee')]) + np.linalg.norm(bvh.offset[bvh.index('LeftAnkle')]))
-        hip0 = 86.957947 + 9.69983 + 1.292898  # leg length plus ankle height: hips' height when standing straight
+        hip0 = bvh.stand
+        print(clip, 'covers', round(speed * (len(g) - 1) / 30 * scale * 100, 3), 'm a cycle on this body')
         src = C @ g @ C.T
         world = {}
         align = {}

@@ -1,8 +1,8 @@
 # People of Chennai: notes for Claude
 
 - Stack: Three.js + TypeScript (strict) + Vite. No frameworks. Buildings are dressed procedurally with CC0 scanned surfaces
-  (`public/textures/`, `scripts/build-surfaces.py`); people are MakeHuman (CC0) with 100STYLE motion (CC BY 4.0: keep the
-  credit in the About box), built by `scripts/people/`.
+  (`public/textures/`, `scripts/build-surfaces.py`); people are MakeHuman (CC0) with CMU and 100STYLE motion (CC BY 4.0: keep
+  both credits in the About box), built by `scripts/people/`.
   Only add third-party assets with a verified licence (CC0 preferred) and record them in `CREDITS.md`.
 - Verify every change with `npm run build && npm run smoke`. Smoke uses headless Chromium with SwiftShader, so the
   app shows its "graphics acceleration is off" gate and the script clicks "Enter anyway". It also drives an emulated
@@ -14,6 +14,12 @@
 - Gaits are made left/right even in `mocap.py` (`even`), or a short loop repeats any difference as a limp.
 - `scripts/map/coverage.json` sets what is built (centre + IT corridors), `campuses.json` the IT parks. `world/metro.ts` runs trains only
   on lines marked `open`; `build-map.py` decides that from the map, plus `YELLOW_END`. Update it as Phase 2 opens.
+- Famous buildings: outlines in `scripts/map/sites.json`, models in `world/towers.ts` (look at photos of the real thing; build from its exact outline).
+  Real shop names: `signs.json` + `signboards.ts`. Bus stops: `busstops.json` + `busstops.ts`; buses call at them (`Traffic.call`, `summon`).
+- Above the ground one stands on `floors` (`world/floors.ts`); `Colliders.resolve` takes the height of the feet. `App.aboard` = passenger on a bus or
+  train, `App.flight` = sky view, `Lift` = people on the back seat.
+- `Traffic.update` runs after the player has moved, or vehicles lag a frame behind their riders. Things worn on the head are fitted in the rest pose.
+- Steps: `STRIDE`/`PACE` in `humans.ts` come from build_people.py's output. Aim for about 115 steps a minute walking and 170 running.
 - The city is the real Chennai at 1:1, streamed from `public/map/` (OpenStreetMap/Overture, ODbL: keep the credit
   visible on the map and in About). Rebuild with `scripts/map/build-map.py`; never hand-edit the files. Things that move ask
   `terrain` for height and access, `Streets` for roads, `Colliders` for walls; nothing may assume a grid of blocks.

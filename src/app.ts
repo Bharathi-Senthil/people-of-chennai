@@ -23,7 +23,11 @@ import { terrain } from './world/terrain';
 import { City, Ground } from './world/tiles';
 import { SKY_TURN, Sea, createLights, createSky, skyLight } from './world/environment';
 import { createMaterials, decalTexture, shopSignTexture, windTime, type Materials } from './world/materials';
-import { Metro } from './world/metro';
+import { Lift } from './entities/lift';
+import { BusStops } from './world/busstops';
+import { Metro, type Train } from './world/metro';
+import { Signboards } from './world/signboards';
+import { Towers } from './world/towers';
 import { Signals } from './world/signals';
 import { Surfaces } from './world/surfaces';
 import { Joystick } from './ui/joystick';
@@ -84,6 +88,15 @@ export class App {
   private introLook = new THREE.Vector3(0, 12, 0);
   private travelling = false;
   private metro!: Metro;
+  private towers!: Towers;
+  private boards!: Signboards;
+  private stops!: BusStops;
+  private lift!: Lift;
+  /** Riding as a passenger. `wish`: wants to get down at the next chance. */
+  private aboard: { bus: Vehicle; wish: boolean } | { train: Train; wish: boolean; from: number } | null = null;
+  private aboardAt = new THREE.Vector3();
+  /** Looking down on the city; `rise` goes 0..1 on the way up. */
+  private flight: { x: number; z: number; h: number; yaw: number; pitch: number; rise: number } | null = null;
   private outfit: Outfit = OUTFITS.find((o) => o.id === localStorage.getItem(OUTFIT_KEY)) ?? OUTFITS[0];
   /** The camera has swung round to show the player's clothes. */
   private dressing = false;
@@ -156,6 +169,8 @@ export class App {
     this.ui.onPromptClick(() => this.nearest && !this.ui.cardOpen && this.meet(this.nearest));
     this.ui.onRide(() => this.toggleRide());
     this.ui.onHorn(() => this.horn());
+    this.ui.onOffer(() => this.offer());
+    this.ui.onSky(() => this.toggleSky());
     this.ui.outfits(OUTFITS, this.outfit.id, (o) => void this.changeOutfit(o), (open) => (this.dressing = open));
     this.ui.onSound(() => this.sound.toggle(), this.sound.muted);
     const pin = document.createElement('div');
@@ -212,14 +227,15 @@ export class App {
 
     const stages: Array<[string, (p: (f: number) => void) => void | Promise<void>]> = [
       ['Brewing the filter coffee…', async () => {
-        const [light, geo, streets] = await Promise.all([
-          skyLight(this.renderer), Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), this.surfaces.ready,
+        const [light, geo, streets, stops] = await Promise.all([
+          skyLight(this.renderer), Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready,
         ]);
         this.scene.environment = light;
         this.scene.environmentRotation.y = SKY_TURN;
         this.scene.environmentIntensity = 1.05;
         this.geo = geo;
         this.streets = streets;
+        this.stops = new BusStops(this.materials, this.colliders, streets, stops);
         // Lettering waits for the display font.
         for (const [key, tex] of [['signs', shopSignTexture()], ['decals', decalTexture()]] as const) {
           const m = this.materials[key] as THREE.MeshStandardMaterial;
@@ -245,7 +261,9 @@ export class App {
       ['Raising the gopuram…', () => {
         this.landmarks = new Landmarks(this.materials, this.colliders, this.geo);
         this.landmarks.update(this.spawn.x, this.spawn.z, 4, this.lite ? 250 : 900);
-        this.scene.add(this.landmarks.group);
+        this.towers = new Towers(this.materials, this.colliders, this.geo.meta.sites);
+        this.towers.update(this.spawn.x, this.spawn.z, 1, 900);
+        this.scene.add(this.landmarks.group, this.towers.group);
         this.sea = new Sea(this.geo.meta.coast);
         this.scene.add(this.sea.group);
       }],
@@ -263,9 +281,11 @@ export class App {
         const c = Math.cos(spawn.heading);
         const n = Math.sin(spawn.heading);
         this.traffic.park(spawn.x + c * 1.7 + n * 1.2, spawn.z - n * 1.7 + c * 1.2, spawn.heading + 1.2);
-        this.metro = new Metro(this.materials, colliders, this.geo.meta.metro, this.streets);
+        this.metro = new Metro(this.materials, colliders, this.geo.meta.metro, this.streets, (x, z) => (!this.city.has(x, z) ? 'unknown' : this.city.ground(x, z) === Ground.Road || !this.city.open(x, z) || colliders.blocked(x, z, 0.4) ? 'taken' : 'free'));
+        this.boards = new Signboards(this.renderer);
+        this.traffic.stops = this.stops;
         this.metro.settle(spawn.x, spawn.z, this.lite ? 200 : 500);
-        this.scene.add(this.signals.group, this.traffic.group, this.cows.group, this.metro.group);
+        this.scene.add(this.signals.group, this.traffic.group, this.cows.group, this.metro.group, this.boards.mesh, this.stops.group);
         this.follow.colliders = colliders;
         this.map.build(this.city, this.geo, streets);
         this.player = new Player(this.dress(), new THREE.Vector3(spawn.x, terrain.height(spawn.x, spawn.z), spawn.z), colliders);
@@ -283,6 +303,7 @@ export class App {
         this.pedestrians = new Pedestrians(this.humans, SEED + 3, this.lite ? 5 : COARSE ? 12 : 22, streets, colliders);
         this.pedestrians.scatter(spawn.x, spawn.z);
         this.scene.add(this.pedestrians.group);
+        this.lift = new Lift(this.npcs, this.pedestrians, this.geo, colliders);
       }],
       ['Lighting the streets…', async () => {
         // Everything the first ride will need is on the graphics card before the curtain goes up.
@@ -306,6 +327,7 @@ export class App {
   private dress() {
     const h = this.humans.create(this.outfit.look);
     if (this.outfit.shades) h.wear('shades', shades(this.materials));
+    h.onStep = (running) => this.sound.footstep(running);
     return h;
   }
 
@@ -314,7 +336,7 @@ export class App {
     localStorage.setItem(OUTFIT_KEY, o.id);
     await this.humans.preload([o.look.model]);
     if (this.outfit !== o || !this.player) return; // changed again meanwhile
-    if (this.drive) this.getOff();
+    this.leaveRide();
     this.scene.remove(this.player.object);
     this.player.become(this.dress());
     this.scene.add(this.player.object);
@@ -348,7 +370,7 @@ export class App {
       n.position.x = free.x;
       n.position.z = free.z;
       n.turnTo(this.facingStreet(free.x, free.z));
-      this.colliders.addCentered(free.x, free.z, 0.5, 0.5, 2);
+      n.solid = this.colliders.addCentered(free.x, free.z, 0.5, 0.5, 2);
     }
   }
 
@@ -393,7 +415,8 @@ export class App {
     const n = Math.hypot(...f);
     const base = Math.atan2(f[0] / n, f[1] / n);
     const deep = m.shape ? Math.max(...m.shape.map(([x, z]) => (x * f[0] + z * f[1]) / n)) : stop && stop.h > 5 ? 66 : (m.size ?? 20);
-    const wish = 20 + Math.min(46, (m.long ?? 24) * 0.42);
+    const own = this.geo.meta.sites.some((s) => s.id === m.id); // has a model of its own: stand back and look
+    const wish = own ? 62 : 20 + Math.min(46, (m.long ?? 24) * 0.42);
     const at = (turn: number, back: number) => ({ x: m.x + Math.sin(base + turn) * (deep + back), z: m.z + Math.cos(base + turn) * (deep + back) });
     const onBeach = m.id === 'marina' || m.id === 'elliots';
     if (onBeach) return void (await this.arrive(this.geo.coast(m.z) - 34, m.z, Math.PI / 2, m.name));
@@ -412,13 +435,33 @@ export class App {
       }
       return { x: best.x, z: best.z, heading: Math.atan2(m.x - best.x, m.z - best.z) };
     });
-    if (m.kind === 'it' && m.floors) this.landmarks.welcome(m, this.focus.x, this.focus.z, Math.atan2(m.x - this.focus.x, m.z - this.focus.z));
+    if (stop) {
+      // Stand where one can walk straight in.
+      const door = this.metro.way(stop);
+      if (door && this.player) {
+        const h = door.turn ?? Math.atan2(stop.x - door.x, stop.z - door.z);
+        const back = door.turn === undefined ? 0 : 5;
+        const p = this.colliders.blocked(door.x - Math.sin(h) * back, door.z - Math.cos(h) * back, 0.5) ? door : { x: door.x - Math.sin(h) * back, z: door.z - Math.cos(h) * back };
+        this.player.teleport(p.x, p.z, h);
+        this.follow.yaw = h + Math.PI;
+        this.follow.pitch = 0.1;
+        this.follow.target.copy(this.player.position).add(new THREE.Vector3(0, 1.4, 0));
+        this.follow.snap();
+      }
+    }
+    if (own) {
+      this.follow.pitch = -0.05;
+      this.follow.distance = 7.5;
+      this.follow.snap();
+    }
+    if (m.kind === 'it' && m.floors && !own) this.landmarks.welcome(m, this.focus.x, this.focus.z, Math.atan2(m.x - this.focus.x, m.z - this.focus.z));
   }
 
   /** Loads a part of the city and stands there. `pick` may choose the exact spot once it has loaded. */
   private async arrive(x: number, z: number, heading: number, name: string, pick?: () => { x: number; z: number; heading: number }) {
     if (this.travelling || !this.player) return false;
-    if (this.drive) this.getOff();
+    this.flight = null;
+    this.leaveRide();
     this.travelling = true;
     this.ui.veil(`Going to ${name}…`);
     this.player.setWalkTarget(null);
@@ -426,6 +469,7 @@ export class App {
       await new Promise((r) => setTimeout(r, REDUCED ? 0 : 320));
       await this.city.prepare(x, z);
       this.landmarks.update(x, z, 5, 700);
+      this.towers.update(x, z, 3, 900);
       const spot = pick?.();
       if (spot) heading = spot.heading;
       const p = spot ?? this.freeSpot(x, z, 0.5);
@@ -491,14 +535,19 @@ export class App {
       this.city.update(here.x, here.z);
       if (++this.frames % 40 === 0) {
         this.landmarks.update(here.x, here.z, 1, this.lite ? 400 : 1500);
+        this.towers.update(here.x, here.z, 1, this.lite ? 500 : 1500);
         this.settle();
       }
     }
     this.metro?.update(dt, here.x, here.z);
+    // The haze thins as one rises above it.
+    const fog = this.scene.fog as THREE.Fog;
+    fog.far = THREE.MathUtils.damp(fog.far, this.flight ? 3600 : 950, 2.5, dt);
+    fog.near = THREE.MathUtils.damp(fog.near, this.flight ? 260 : 60, 2.5, dt);
+    this.boards?.update(here.x, here.z);
+    this.stops?.update(here.x, here.z);
     this.sea?.update(this.t, here.x, here.z);
     this.signals?.update(dt, here.x, here.z);
-    this.traffic?.update(dt, this.onRoad(), this.camera, here);
-    this.cows?.update(dt, this.t);
     this.pedestrians?.update(dt, this.mode === 'play' ? this.focus : null, this.camera, here);
     this.evicted = this.evicted.filter((e) => {
       const stay = e.update(dt, this.focus, this.camera);
@@ -517,6 +566,10 @@ export class App {
         this.updatePlay(dt);
         break;
     }
+    // After the player has moved, so that a vehicle, its rider and the camera are all drawn where they are now.
+    this.camera.updateMatrixWorld();
+    this.traffic?.update(dt, this.onRoad(), this.camera, this.mode === 'intro' ? this.introLook : this.focus);
+    this.cows?.update(dt, this.t);
     if (this.player) {
       for (const npc of this.npcs) npc.update(dt, this.focus, this.camera);
       if (this.mode !== 'play') this.player.character.update(dt, 0);
@@ -532,13 +585,13 @@ export class App {
 
   /** Where the viewer's character is, on foot or at the wheel. */
   private get focus() {
-    return this.drive ? this.drive.position : this.player!.position;
+    return this.flight ? this.flightAt : this.aboard ? this.aboardAt : this.drive ? this.drive.position : this.player!.position;
   }
 
   /** Everyone drivers have to look out for. */
   private onRoad() {
     const list: Array<{ x: number; z: number }> = this.cows ? this.cows.positions : [];
-    if (this.player && !this.drive) list.push(this.focus);
+    if (this.player && !this.drive && !this.aboard && this.player.position.y < 2) list.push(this.player.position);
     list.push(...(this.traffic?.strays() ?? []));
     return list;
   }
@@ -575,7 +628,10 @@ export class App {
 
   private updatePlay(dt: number) {
     const player = this.player!;
-    if (this.drive) this.updateDrive(dt);
+    this.lift.update(dt, this.flight ? null : this.drive);
+    if (this.flight) this.updateFlight(dt);
+    else if (this.aboard) this.updateAboard(dt);
+    else if (this.drive) this.updateDrive(dt);
     else {
       this.follow.applyInput(this.input.consumeDrag(), this.input.consumeZoom());
       if (!this.ui.cardOpen && !this.map.open && !this.ui.helpOpen && !this.travelling) player.update(dt, this.input, this.follow);
@@ -590,8 +646,13 @@ export class App {
       this.follow.update(dt);
       this.setLens(this.fov, 0.3, dt);
       this.post.speed = THREE.MathUtils.damp(this.post.speed, 0, 4, dt);
-      const v = this.nearVehicle();
-      this.ui.setRide(this.ui.cardOpen || !v ? 'away' : 'near', v ? HANDLING[v.kind].name : '');
+      // Keys alone are enough to get about: the view swings round behind whoever is walking.
+      const keys = this.input.keys;
+      if (player.speed > 0.5 && !this.dressing && ['KeyW', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k))) this.follow.trail(player.object.rotation.y, 1.3, dt);
+      // Under a station roof the camera keeps close.
+      this.follow.limit = player.raised && player.position.y > 2 ? 3.7 : Infinity;
+      const next = this.ui.cardOpen ? null : this.choice(dt);
+      this.ui.setRide(next ? 'near' : 'away', next?.label ?? '');
     }
     this.lights.follow(this.focus);
 
@@ -600,13 +661,15 @@ export class App {
     let bestD = MEET_RADIUS;
     for (const npc of this.npcs) {
       const d = npc.position.distanceTo(this.focus);
-      if (d < bestD) {
+      if (d < bestD && !npc.riding) {
         best = npc;
         bestD = d;
       }
     }
     this.nearest = best;
-    this.ui.showPrompt(best ? best.person.name : null);
+    this.ui.showPrompt(best && !this.flight && !this.aboard && !(best.riding || this.lift.near) ? best.person.name : null);
+    this.ui.setOffer(this.flight || this.aboard ? null : this.lift.rider ? `Drop off ${this.lift.rider.name}` : this.lift.near ? this.lift.near.name === 'them' ? 'Offer a ride' : `Offer ${this.lift.near.name} a ride` : null);
+    this.ui.setKeys(this.flight ? 'sky' : this.aboard ? 'aboard' : this.drive ? (this.drive.twoWheels ? 'ride' : 'drive') : 'walk', this.input.keys);
     if (this.pendingMeet && this.pendingMeet.position.distanceTo(this.focus) < 2.8) {
       this.meet(this.pendingMeet);
       this.pendingMeet = null;
@@ -617,7 +680,11 @@ export class App {
 
     const f = this.focus;
     if (this.frames % 12 === 0) this.ui.setWhere(this.areaAt(f.x, f.z), this.streetAt(f.x, f.z));
-    this.sound.ambience(THREE.MathUtils.smoothstep(f.x - this.geo.coast(f.z), -260, -15), this.drive ? Math.abs(this.drive.speed) : 0);
+    this.listen(dt);
+    if (this.drive && this.lift.rider && !this.flight) {
+      const { to } = this.lift.rider;
+      if (Math.hypot(to.x - f.x, to.z - f.z) < (to.size ?? 20) + 45 && Math.abs(this.drive.speed) < 0.6) this.dropPassenger(true);
+    }
     this.traffic!.reclaim(f, this.drive?.vehicle ?? null);
     this.map.update(this.mapState(), dt);
     const guide = this.map.target ? this.map.left : null;
@@ -633,18 +700,304 @@ export class App {
     const { camera, traffic } = this;
     const f = this.focus;
     const dir = camera.getWorldDirection(this.eye);
-    const heading = this.drive ? this.drive.pose.heading : this.player!.object.rotation.y;
+    const heading = this.flight ? Math.atan2(dir.x, dir.z) : this.drive ? this.drive.pose.heading : this.player!.object.rotation.y;
     return {
       me: { x: f.x, z: f.z, heading },
       view: Math.atan2(dir.x, dir.z),
       vehicles: traffic!.vehicles.filter((v) => v !== this.drive?.vehicle && !v.own).map((v) => ({ ...traffic!.place(v), length: traffic!.fleet(v).length, kind: v.kind })),
       scooty: this.drive?.vehicle.own ? null : { x: traffic!.scooty.free!.x, z: traffic!.scooty.free!.z },
-      people: this.npcs.map((n) => ({ id: n.person.id, name: n.person.name, role: n.person.role, met: this.met.has(n.person.id), x: n.position.x, z: n.position.z })),
+      people: this.npcs.filter((n) => !n.riding).map((n) => ({ id: n.person.id, name: n.person.name, role: n.person.role, met: this.met.has(n.person.id), x: n.position.x, z: n.position.z })),
     };
   }
 
   private nearVehicle() {
-    return this.traffic!.within(this.player!.position, 1.9);
+    const v = this.player!.position.y < 1.5 ? this.traffic!.within(this.player!.position, 1.9) : null;
+    return v?.kind === 'bus' && !v.free ? null : v;
+  }
+
+  private waited = 0;
+  /** What the main button would do here and now. */
+  private choice(dt = 0): { label: string; run: () => void } | null {
+    const p = this.player!.position;
+    if (p.y > 3) {
+      const train = this.metro.boardable(p.x, p.y, p.z);
+      return train ? { label: 'Board the train', run: () => this.boardTrain(train) } : null;
+    }
+    const traffic = this.traffic!;
+    const bus = traffic.vehicles.find((v) => {
+      if (v.kind !== 'bus' || v.free || v.d < 0 || v.v > 0.6) return false;
+      const q = traffic.place(v);
+      const dx = p.x - q.x;
+      const dz = p.z - q.z;
+      return Math.abs(dx * Math.sin(q.heading) + dz * Math.cos(q.heading)) < 7 && Math.abs(dx * Math.cos(q.heading) - dz * Math.sin(q.heading)) < 5;
+    });
+    if (bus) return { label: 'Get on the bus', run: () => this.boardBus(bus) };
+    // Waiting at a stop brings a bus before long.
+    const stop = this.stops.nearest(p.x, p.z, 9);
+    this.waited = stop ? this.waited + dt : 0;
+    if (stop && this.waited > 2.5) {
+      this.waited = -14;
+      this.ui.toast(traffic.summon(stop) ? `${stop.name}: a bus is on its way` : `${stop.name}: buses pass here`);
+    }
+    const v = this.nearVehicle();
+    if (v) return { label: v.own ? 'Ride your scooty' : `Take the ${HANDLING[v.kind].name}`, run: () => this.takeVehicle(v) };
+    const s = this.metro.entrance(p.x, p.z);
+    if (s) return {
+      label: `Take the metro from ${s.name}`,
+      run: () => {
+        const t = this.metro.hail(s);
+        if (t) this.boardTrain(t);
+      },
+    };
+    return null;
+  }
+
+  // --- riding as a passenger ----------------------------------------------------------------------------------------
+
+  private boardBus(bus: Vehicle) {
+    bus.boarded = true;
+    bus.held = Math.min(bus.held ?? 0, 6);
+    this.aboard = { bus, wish: false };
+    this.embark(12.5);
+    this.sound.doors(false);
+    this.sound.startEngine('bus');
+    this.ui.toast('Vaanga, vaanga! Ticket, ticket…');
+  }
+
+  private boardTrain(train: Train) {
+    this.aboard = { train, wish: false, from: this.t };
+    this.embark(24);
+    this.sound.doors(true);
+    const st = this.metro.state(train);
+    this.ui.toast(`${st.line.name}`);
+  }
+
+  private embark(distance: number) {
+    const p = this.player!;
+    p.setWalkTarget(null);
+    this.pendingMeet = null;
+    p.object.visible = false;
+    this.follow.limit = Infinity;
+    this.follow.distance = distance;
+    this.follow.pitch = 0.16;
+    this.firstPerson = false;
+    this.look.yaw = this.look.pitch = 0;
+    this.aboardAt.copy(p.position);
+  }
+
+  private disembark(x: number, z: number, heading: number, y: number | null) {
+    const p = this.player!;
+    if (this.aboard && 'bus' in this.aboard) {
+      this.aboard.bus.boarded = this.aboard.bus.halt = false;
+      this.sound.stopEngine();
+      this.sound.doors(false);
+    } else this.sound.doors(true);
+    this.aboard = null;
+    p.object.visible = true;
+    p.teleport(x, z, heading, y);
+    this.firstPerson = false;
+    this.follow.distance = 5.6;
+    this.follow.yaw = heading + Math.PI;
+    this.follow.target.copy(p.position).add(new THREE.Vector3(0, 1.4, 0));
+    this.follow.snap();
+  }
+
+  private updateAboard(dt: number) {
+    const a = this.aboard!;
+    let heading: number;
+    let speed: number;
+    let label: string;
+    let where: string | null = null;
+    const front = this.eye;
+    let tall = 2;
+    if ('bus' in a) {
+      const v = a.bus;
+      const p = this.traffic!.place(v);
+      this.aboardAt.set(p.x, 0, p.z);
+      heading = p.heading;
+      speed = v.v;
+      const next = this.traffic!.nextStop(v);
+      where = v.stop ? v.stop.name : next ? `Next stop: ${next.name}` : null;
+      label = v.stop || v.v < 0.3 ? 'Get off here' : a.wish ? 'Stopping…' : next ? 'Get off at the next stop' : 'Ask to stop';
+      const L = this.traffic!.fleet(v).length / 2;
+      front.set(p.x + Math.sin(heading) * (L + 0.12), 2.15, p.z + Math.cos(heading) * (L + 0.12));
+      this.sound.setEngine(Math.min(1, (v.v / v.top) * 0.9 + 0.08), Math.max(0, v.a / 2));
+      if (a.wish && !next) v.halt = true;
+      if (a.wish && v.v < 0.2 && (v.stop || v.halt)) return this.getDown();
+      // The bus left the map or the road ran out.
+      if (v.d < 0) return this.getDown();
+    } else {
+      const s = this.metro.state(a.train);
+      this.aboardAt.set(s.x, s.y, s.z);
+      heading = s.heading;
+      speed = s.speed;
+      const under = s.y < 1;
+      where = s.at ? `${s.at.name}${under ? ' (underground)' : ''}` : s.next ? `Next: ${s.next.name}` : null;
+      label = s.at ? 'Get off here' : a.wish ? 'Getting off at the next station' : 'Get off at the next station';
+      const L = 44;
+      front.set(s.x + Math.sin(heading) * L, s.y + 2.7, s.z + Math.cos(heading) * L);
+      if (a.wish && s.at && this.t - a.from > 3) return this.getDown();
+      if (!s.at && !s.next) a.wish = false;
+      if (under) {
+        // In the tunnels one follows the line from above the streets.
+        this.aboardAt.y = 0;
+        tall = 16;
+        front.y = 30;
+      }
+    }
+    this.ui.setRide('riding', label, 'aboard');
+    this.ui.setAboard(where);
+    this.ui.setSpeed(speed * 3.6, 90);
+    const drag = this.input.consumeDrag();
+    const zoom = this.input.consumeZoom();
+    this.post.speed = THREE.MathUtils.damp(this.post.speed, 0, 3, dt);
+    if (this.firstPerson) {
+      this.glance(drag, false, dt);
+      this.camera.position.copy(front);
+      this.camera.rotation.set(-0.05 + this.look.pitch, heading + Math.PI + this.look.yaw, 0, 'YXZ');
+      this.setLens(this.fov + 12, 0.3, dt);
+    } else {
+      this.follow.applyInput(drag, zoom);
+      this.follow.trail(heading + ('train' in a ? 0.5 : 0.25), 1.4, dt);
+      this.follow.target.copy(this.aboardAt).add(new THREE.Vector3(0, tall, 0));
+      this.follow.update(dt, 14);
+      this.setLens(this.fov, 0.3, dt);
+    }
+  }
+
+  /** Off the bus or train, now if it stands still, otherwise at the next chance. */
+  private getDown(force = false) {
+    const a = this.aboard;
+    if (!a) return;
+    if ('bus' in a) {
+      const v = a.bus;
+      if (v.v > 0.3 && v.d >= 0 && !force) {
+        a.wish = true;
+        return;
+      }
+      const p = this.traffic!.place(v);
+      const at = v.stop ?? { x: p.x + Math.cos(p.heading) * 2.6, z: p.z - Math.sin(p.heading) * 2.6 };
+      const spot = this.freeSpot(at.x, at.z, 0.4);
+      this.disembark(spot.x, spot.z, p.heading, null);
+    } else {
+      const s = this.metro.state(a.train);
+      const at = s.at ?? (force ? s.next : null);
+      if (!at) {
+        a.wish = true;
+        return;
+      }
+      const e = this.metro.exit(at, a.train);
+      if (e.y === null) {
+        const spot = this.freeSpot(e.x, e.z, 0.5);
+        this.disembark(spot.x, spot.z, e.heading, null);
+      } else this.disembark(e.x, e.z, e.heading, e.y);
+      this.ui.toast(at.name);
+    }
+    this.ui.setAboard(null);
+  }
+
+  /** Gets off, out or down from anything at once. */
+  private leaveRide() {
+    if (this.aboard) this.getDown(true);
+    if (this.drive) this.getOff();
+  }
+
+  // --- lifts --------------------------------------------------------------------------------------------------------
+
+  /** The second button: ask someone aboard, or set them down. */
+  private offer() {
+    if (!this.drive || this.flight || this.map.open) return;
+    if (this.lift.rider) return this.dropPassenger(false);
+    const to = this.lift.near ? this.lift.ask(this.drive) : null;
+    if (to) {
+      this.map.setTarget({ x: to.x, z: to.z });
+      this.ui.toast(`Taking them to ${to.name}`);
+    }
+  }
+
+  private dropPassenger(there: boolean) {
+    if (!this.lift.rider || !this.drive) return;
+    this.lift.drop(this.drive, this.scene, there);
+    this.map.setTarget(null);
+  }
+
+  // --- sky view -----------------------------------------------------------------------------------------------------
+
+  private flightAt = new THREE.Vector3();
+
+  private toggleSky() {
+    if (this.mode !== 'play' || this.travelling || this.map.open) return;
+    if (this.flight) return this.land(false);
+    const f = this.focus;
+    this.flight = { x: f.x, z: f.z, h: 190, yaw: this.follow.yaw, pitch: 0.62, rise: 0 };
+    this.flightAt.copy(f);
+    this.ui.closeCard();
+    this.ui.toast('Sky view');
+    document.body.classList.add('sky');
+  }
+
+  /** Comes back down: to where one was, or to the spot below. */
+  private land(here: boolean) {
+    const f = this.flight!;
+    this.flight = null;
+    document.body.classList.remove('sky');
+    if (here) {
+      const { x, z } = this.flightAt;
+      const area = this.areaAt(x, z);
+      void f;
+      void this.arrive(x, z, f.yaw + Math.PI, area);
+      return;
+    }
+    this.camera.near = 0.3;
+    this.camera.updateProjectionMatrix();
+    this.follow.snap();
+  }
+
+  private updateFlight(dt: number) {
+    const f = this.flight!;
+    const ease = 1 - Math.exp(-dt * 2.2);
+    f.rise += (1 - f.rise) * ease;
+    const drag = this.input.consumeDrag();
+    f.yaw -= drag.x * 0.0045;
+    f.pitch = THREE.MathUtils.clamp(f.pitch + drag.y * 0.003, 0.18, 1.45);
+    f.h = THREE.MathUtils.clamp(f.h * this.input.consumeZoom(), 45, 650);
+    const k = this.input.keys;
+    const go = this.input.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']) + this.input.stick.y;
+    const side = this.input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']) + this.input.stick.x;
+    const v = f.h * (k.has('ShiftLeft') || k.has('ShiftRight') ? 1.3 : 0.55) * dt;
+    const [sin, cos] = [Math.sin(f.yaw), Math.cos(f.yaw)];
+    const [x0, z0, x1, z1] = this.geo.meta.bounds;
+    f.x = THREE.MathUtils.clamp(f.x + (-sin * go + cos * side) * v, x0 + 50, x1 - 50);
+    f.z = THREE.MathUtils.clamp(f.z + (-cos * go - sin * side) * v, z0 + 50, z1 - 50);
+    if (k.has('Space')) f.h = Math.min(650, f.h * (1 + dt));
+    this.flightAt.set(f.x, 0, f.z);
+    const h = 3 + (f.h - 3) * f.rise;
+    const back = h / Math.tan(f.pitch);
+    this.eye.set(f.x + sin * back, h, f.z + cos * back);
+    this.camera.position.lerp(this.eye, 1 - Math.exp(-dt * 9));
+    this.camera.lookAt(f.x, 0, f.z);
+    // The higher, the further the near plane: thin layers of ground stay apart in the depth buffer.
+    this.setLens(this.fov, Math.max(0.3, Math.round(h * 0.2)), dt);
+    this.post.speed = THREE.MathUtils.damp(this.post.speed, 0, 4, dt);
+    this.ui.setRide('riding', `Land here`, 'sky');
+  }
+
+  // --- sound --------------------------------------------------------------------------------------------------------
+
+  private trainNear: { d: number; v: number } | null = null;
+  private listen(dt: number) {
+    const f = this.focus;
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    if (this.frames % 10 === 0) this.trainNear = this.metro.nearestTrain(f.x, f.z);
+    const mine = this.drive?.vehicle ?? (this.aboard && 'bus' in this.aboard ? this.aboard.bus : null);
+    const near = this.traffic!.vehicles.filter((v) => v !== mine && !v.free && v.d >= 0 && Math.abs(v.x - f.x) + Math.abs(v.z - f.z) < 75);
+    let temple = Infinity;
+    for (const m of this.geo.meta.landmarks) if (m.icon === '🛕') temple = Math.min(temple, Math.hypot(m.x - f.x, m.z - f.z) - (m.size ?? 30));
+    const busy = near.reduce((n, v) => n + (v.v > 1 ? 1 : 0), 0);
+    this.sound.around({
+      sea: THREE.MathUtils.smoothstep(f.x - this.geo.coast(f.z), -230, -15) * (this.flight ? 0.3 : 1), speed: this.drive ? Math.abs(this.drive.speed) : this.flight ? 7 : 0,
+      x: f.x, y: this.flight ? this.flight.h * 0.35 : f.y, z: f.z, heading: Math.atan2(dir.x, dir.z), traffic: near, train: this.trainNear, temple: Math.max(0, temple), quiet: Math.max(0, 1 - busy / 7) * (this.flight ? 0.4 : 1),
+    }, dt);
   }
 
   private horn() {
@@ -677,7 +1030,8 @@ export class App {
     // Four gears: the note climbs, drops, and climbs again.
     const g = (speed / h.top) * 4;
     const gear = Math.min(3, Math.floor(g));
-    this.sound.setEngine(Math.min(1, 0.12 + (g - gear) * 0.55 + gear * 0.1), d.throttle);
+    // Scooters have no gears to change: the note just rises.
+    this.sound.setEngine(d.twoWheels ? Math.min(1, 0.06 + speed / h.top * 0.75 + d.throttle * 0.12) : Math.min(1, 0.12 + (g - gear) * 0.55 + gear * 0.1), d.throttle);
     if (d.bump > 0) {
       this.sound.thud(d.bump);
       this.shake = Math.max(this.shake, d.bump);
@@ -694,7 +1048,7 @@ export class App {
       this.glance(drag, speed > 0.5, dt);
       d.carrier.localToWorld(this.eye.copy(h.eye));
       this.camera.position.copy(this.eye);
-      this.camera.rotation.set((d.vehicle.kind === 'auto' ? -0.24 : d.vehicle.kind === 'scooter' ? -0.3 : -0.06) + this.look.pitch + d.pose.pitch * 0.5, d.pose.heading + Math.PI + this.look.yaw + d.pose.steer * 0.2, -d.pose.roll * 0.6, 'YXZ');
+      this.camera.rotation.set((d.vehicle.kind === 'auto' ? -0.24 : d.twoWheels ? -0.45 : -0.06) + this.look.pitch + d.pose.pitch * 0.5, d.pose.heading + Math.PI + this.look.yaw + d.pose.steer * 0.2, -d.pose.roll * 0.6, 'YXZ');
       this.setLens(this.fov + 14 + fast * 8, 0.08, dt);
     } else {
       this.follow.applyInput(drag, zoom);
@@ -732,13 +1086,11 @@ export class App {
 
   /** The main button: gets on, in, off or out of whatever is at hand. */
   private toggleRide() {
-    if (this.mode !== 'play' || !this.player || this.map.open) return;
+    if (this.mode !== 'play' || !this.player || this.map.open || this.travelling) return;
+    if (this.flight) return this.land(true);
+    if (this.aboard) return this.getDown();
     if (this.drive) this.getOff();
-    else {
-      const v = this.nearVehicle();
-      if (!v) return;
-      this.takeVehicle(v);
-    }
+    else this.choice()?.run();
     this.look.yaw = this.look.pitch = 0;
   }
 
@@ -764,12 +1116,13 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     this.follow.distance = kind.distance;
     this.follow.pitch = 0.2;
     this.sound.startEngine(engineOf(v.kind));
-    this.ui.setRide('riding', kind.name);
+    this.ui.setRide('riding', v.own || v.kind === 'scooter' ? 'Get off' : 'Get out', 'drive');
   }
 
   private getOff() {
     const player = this.player!;
     const d = this.drive!;
+    if (this.lift.rider) this.dropPassenger(false);
     const root = player.character.root;
     const { x, z } = d.leave();
     const { heading } = d.pose;
@@ -788,10 +1141,10 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   }
 
   private toggleView() {
-    if (!this.drive) return;
+    if ((!this.drive && !this.aboard) || this.flight) return;
     this.firstPerson = !this.firstPerson;
     this.look.yaw = this.look.pitch = 0;
-    if (!this.firstPerson) {
+    if (!this.firstPerson && this.drive) {
       this.follow.yaw = this.drive.pose.heading + Math.PI;
       this.follow.target.copy(this.focus).add(new THREE.Vector3(0, this.drive.h.height, 0));
       this.follow.snap();
@@ -807,15 +1160,17 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
       this.map.toggle(false);
       this.ui.closeHelp();
     } else if (this.map.open) return;
+    else if (code === 'KeyC') this.toggleSky();
+    else if (code === 'KeyR') this.offer();
     else if (code === 'KeyH') this.horn();
     else if (code === 'KeyF') this.toggleRide();
     else if (code === 'KeyV') this.toggleView();
-    else if (code === 'KeyE' && this.nearest && !this.ui.cardOpen) this.meet(this.nearest);
+    else if (code === 'KeyE' && !this.flight && !this.aboard && this.nearest && !this.ui.cardOpen) this.meet(this.nearest);
     else if (code === 'Escape') this.ui.closeCard();
   }
 
   private handleClick(ndc: THREE.Vector2) {
-    if (this.mode !== 'play' || !this.player) return;
+    if (this.mode !== 'play' || !this.player || this.flight || this.aboard) return;
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.npcs.map((n) => n.hit), false);
     if (hits.length) {
@@ -829,7 +1184,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     }
     if (this.drive) return;
     const ground = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), ground)) {
+    if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.player.position.y), ground)) {
       this.pendingMeet = null;
       this.ui.closeCard();
       this.player.setWalkTarget(ground);
@@ -866,8 +1221,8 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   /** Goes to someone, wherever in the city they are, and stands in front of them. */
   private async goTo(person: Person) {
     const npc = this.npcs.find((n) => n.person.id === person.id);
-    if (!npc || !this.player) return;
-    if (this.drive) this.getOff();
+    if (!npc || !this.player || npc.riding) return;
+    this.leaveRide();
     if (npc.position.distanceTo(this.player.position) > 200 && !(await this.arrive(npc.position.x, npc.position.z, 0, person.spot.place))) return;
     // Stand where there is room for both people and a camera over the shoulder that sees both faces.
     const n = npc.position;
@@ -907,10 +1262,25 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     this.pendingMeet = null;
   }
 
+  /** For automated checks: stands on the platform of the nearest working station as a train pulls in, or at the nearest bus stop. */
+  standAt(what: 'platform' | 'stop') {
+    const p = this.player!;
+    if (what === 'stop') {
+      const s = this.stops.nearest(p.position.x, p.position.z, 1e6)!;
+      p.teleport(s.x + Math.sin(s.heading) * 3.4, s.z + Math.cos(s.heading) * 3.4, s.heading);
+      return s.name;
+    }
+    const s = this.geo.meta.metro.stations.filter((q) => q.open && q.h > 5).reduce((a, q) => (Math.hypot(q.x - p.position.x, q.z - p.position.z) < Math.hypot(a.x - p.position.x, a.z - p.position.z) ? q : a));
+    const t = this.metro.hail(s)!;
+    const e = this.metro.exit(s, t);
+    p.teleport(e.x, e.z, e.heading, e.y);
+    return s.name;
+  }
+
   /** Read-only state for automated checks. */
   snapshot() {
     const p = this.player ? this.focus : this.spawn;
-    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
   }
 
   private metCount() {

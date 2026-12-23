@@ -10,8 +10,9 @@ const app = new App(stage);
 document.fonts.load('800 44px "Big Shoulders Display"').finally(() => app.start());
 
 if (import.meta.env.DEV) (window as unknown as { __app: App }).__app = app;
-// For the smoke test: a snapshot of the player and camera; 'beside' first puts them next to the nearest vehicle.
-(window as unknown as { __poc: (ask?: 'beside') => object }).__poc = (ask) => {
+// For the smoke test: a snapshot of the player and camera; 'beside', 'platform' and 'stop' first put them next to a vehicle, a waiting train or at a bus stop.
+(window as unknown as { __poc: (ask?: 'beside' | 'platform' | 'stop') => object }).__poc = (ask) => {
   if (ask === 'beside') app.standBesideVehicle();
+  else if (ask) app.standAt(ask);
   return app.snapshot();
 };

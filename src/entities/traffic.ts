@@ -3,6 +3,7 @@ import { Rng } from '../core/rng';
 import { MeshBuilder, limb, loft } from '../world/builder';
 import type { Materials } from '../world/materials';
 import type { Signals } from '../world/signals';
+import type { BusStop, BusStops } from '../world/busstops';
 import { Road, type Streets } from '../world/streets';
 import { terrain } from '../world/terrain';
 import type { HumanLibrary, HumanLook, ModelId } from './humans';
@@ -63,6 +64,14 @@ export interface Vehicle {
   free?: Pose;
   /** The player's own scooty: it never joins the traffic. */
   own?: boolean;
+  /** Buses: the stop they are standing at, how long they have stood, and the one they last served. */
+  stop?: BusStop | null;
+  held?: number;
+  served?: number;
+  /** Someone aboard wants to get down here and now. */
+  halt?: boolean;
+  /** The viewer is riding in it. */
+  boarded?: boolean;
 }
 
 /** Someone or something on the road that drivers must not hit. */
@@ -81,6 +90,7 @@ export class Traffic {
   static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION, ...MOTORISTS].map((l) => l.model);
   readonly vehicles: Vehicle[] = [];
   readonly scooty: Vehicle;
+  stops?: BusStops;
   private fleets = new Map<Kind, Fleet>();
   private rng: Rng;
   private lanes = new Map<number, Vehicle[]>();
@@ -187,7 +197,7 @@ export class Traffic {
     for (const d of v.plan) ahead += s.length[d >> 1];
     const a = { x: 0, z: 0, dx: 0, dz: 0 };
     const b = { x: 0, z: 0, dx: 0, dz: 0 };
-    while (ahead < 45 && v.plan.length < 9) {
+    while (ahead < (v.boarded ? 420 : 45) && v.plan.length < (v.boarded ? 40 : 9)) {
       const last = v.plan[v.plan.length - 1] ?? v.d;
       s.sample(last, s.length[last >> 1], a);
       let best = -1;
@@ -302,6 +312,80 @@ export class Traffic {
     }
   }
 
+  /** A bus pulls up at each stop on its way, stands a while with its doors open, and goes on. */
+  private call(v: Vehicle, chain: number[], see: (g: number, s: number) => void, dt: number) {
+    if (v.halt) {
+      see(0.05, 0);
+      return;
+    }
+    let base = -v.s;
+    for (const d of chain) {
+      for (const stop of this.stops?.along(d) ?? []) {
+        if (stop.id === v.served) continue;
+        const g = base + stop.s;
+        if (g < -4) continue;
+        if (g > 60) return;
+        see(Math.max(g + 0.9, 0.05), 0);
+        if (g < 2.6 && v.v < 0.25) {
+          v.stop = stop;
+          v.held = (v.held ?? 0) + dt;
+          if (v.held > (v.boarded ? 9 : 11)) {
+            v.served = stop.id;
+            v.stop = null;
+            v.held = 0;
+          }
+        }
+        return;
+      }
+      base += this.streets.length[d >> 1];
+    }
+  }
+
+  /** The next stop a bus will call at, if it is on the part of the route already decided. */
+  nextStop(v: Vehicle) {
+    if (v.stop) return v.stop;
+    for (const [i, d] of [v.d, ...v.plan].entries()) for (const s of this.stops?.along(d) ?? []) if (s.id !== v.served && (i || s.s > v.s - 2)) return s;
+    return null;
+  }
+
+  /** Sends a bus that nobody is looking at to a stop where someone is waiting. Returns whether one is on its way. */
+  summon(stop: BusStop) {
+    const st = this.streets;
+    const coming = (v: Vehicle) => v.kind === 'bus' && !v.free && v.d >= 0 && this.nextStop(v)?.id === stop.id;
+    if (this.vehicles.some(coming)) return true;
+    // Walk back up the road from the stop.
+    const path = [stop.d];
+    let back = stop.s;
+    const p = { x: 0, z: 0, dx: 0, dz: 0 };
+    const q = { x: 0, z: 0, dx: 0, dz: 0 };
+    while (back < 85 && path.length < 14) {
+      const e = path[0];
+      const start = st.end(e ^ 1);
+      st.sample(e, 0, p);
+      let best = -1;
+      let score = 0.3;
+      for (const o of st.out[start]) st.oneway[o >> 1] || this.weigh(o ^ 1, e, p, q, (d, k) => k > score && ((best = d), (score = k)));
+      for (const f of st.within(p.x - 1, p.z - 1, p.x + 1, p.z + 1)) if (st.oneway[f] && st.end(f * 2) === start) this.weigh(f * 2, e, p, q, (d, k) => k > score && ((best = d), (score = k)));
+      if (best < 0) break;
+      path.unshift(best);
+      back += st.length[best >> 1];
+    }
+    if (back < 25) return false;
+    const spare = this.vehicles.filter((v) => v.kind === 'bus' && !v.free && !v.boarded).sort((a, b) => Math.hypot(b.x - stop.x, b.z - stop.z) - Math.hypot(a.x - stop.x, a.z - stop.z))[0];
+    if (!spare) return false;
+    const s = Math.max(1, back - 85);
+    st.sample(path[0], s, p);
+    Object.assign(spare, { d: path[0], s, plan: path.slice(1), prev: -1, v: 7, a: 0, wait: 0, grown: 0, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), off: this.offset('bus', spare.index, path[0] >> 1), served: -1, stop: null, held: 0 });
+    this.pose(spare, Infinity);
+    return true;
+  }
+
+  private weigh(d: number, onto: number, p: { dx: number; dz: number }, q: { x: number; z: number; dx: number; dz: number }, take: (d: number, k: number) => void) {
+    if (d >> 1 === onto >> 1 || !this.allowed('bus', d >> 1)) return;
+    this.streets.sample(d, this.streets.length[d >> 1], q);
+    take(d, q.dx * p.dx + q.dz * p.dz);
+  }
+
   /** Free road ahead of a vehicle (bumper to obstacle) and how fast that obstacle moves away. */
   private ahead(v: Vehicle, people: Obstacle[], dt: number): [number, number] {
     const st = this.streets;
@@ -321,6 +405,7 @@ export class Traffic {
     };
     let base = -v.s;
     const chain = [v.d, ...v.plan];
+    if (v.kind === 'bus') this.call(v, chain, see, dt);
     for (let i = 0; i < chain.length && base < 60; i++) {
       const d = chain[i];
       const e = d >> 1;

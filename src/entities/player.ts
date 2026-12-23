@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import type { FollowCamera, Input } from '../core/controls';
 import type { Colliders } from '../world/colliders';
+import { floors } from '../world/floors';
 import { terrain } from '../world/terrain';
 import { RUN_AT } from '../ui/joystick';
 import type { Human } from './humans';
 
 /** m/s. `Human` steps in time with the ground covered. The scooty is for going fast. */
-const STROLL = 0.75;
-const WALK = 1.55;
-const RUN = 3.9;
+const STROLL = 0.95;
+const WALK = 1.45;
+const RUN = 3.75;
 const RADIUS = 0.35;
 
 export class Player {
@@ -16,6 +17,8 @@ export class Player {
   private heading = Math.PI / 2;
   private walkTo: THREE.Vector3 | null = null;
   speed = 0;
+  /** Standing on a floor above the ground: a station hall, stairs, a platform. */
+  raised = false;
   /** Sideways lean into a turn, radians. */
   private lean = 0;
 
@@ -44,8 +47,9 @@ export class Player {
     this.walkTo = p ? p.clone() : null;
   }
 
-  teleport(x: number, z: number, heading: number) {
-    this.position.set(x, terrain.height(x, z), z);
+  teleport(x: number, z: number, heading: number, y: number | null = null) {
+    this.position.set(x, y ?? terrain.height(x, z), z);
+    this.raised = y !== null;
     this.heading = heading;
     this.character.root.rotation.set(0, heading, 0, 'YXZ');
     this.walkTo = null;
@@ -80,7 +84,7 @@ export class Player {
     }
 
     const target = !move.lengthSq() ? 0 : running ? RUN : STROLL + (WALK - STROLL) * pace;
-    this.speed = THREE.MathUtils.damp(this.speed, target, target > this.speed ? 4.5 : 7, dt);
+    this.speed = THREE.MathUtils.damp(this.speed, target, target > this.speed ? 3.2 : 6, dt);
     if (target === 0 && this.speed < 0.02) this.speed = 0;
     const headingWas = this.heading;
     if (move.lengthSq()) {
@@ -94,12 +98,24 @@ export class Player {
     if (this.speed > 0.01) {
       const before = this.position.clone();
       this.position.addScaledVector(dir, this.speed * dt);
-      this.colliders.resolve(this.position, RADIUS);
-      if (!terrain.open(this.position.x, this.position.z)) this.position.copy(before);
+      this.colliders.resolve(this.position, RADIUS, this.position.y);
+      if (this.raised) {
+        // Railings all round: rather than stepping off, slide along the edge.
+        const safe = (x: number, z: number) => floors.at(x, z, before.y) !== null || (before.y < 0.8 && terrain.open(x, z));
+        const { x, z } = this.position;
+        if (!safe(x, z)) {
+          if (safe(x, before.z)) this.position.z = before.z;
+          else if (safe(before.x, z)) this.position.x = before.x;
+          else this.position.copy(before);
+        }
+      } else if (!terrain.open(this.position.x, this.position.z)) this.position.copy(before);
       // Stuck against a wall while click-walking: give up rather than moonwalk.
       if (this.walkTo && before.distanceToSquared(this.position) < (this.speed * dt * 0.2) ** 2) this.walkTo = null;
     }
-    this.position.y = THREE.MathUtils.damp(this.position.y, terrain.height(this.position.x, this.position.z), 18, dt);
+    const floor = floors.at(this.position.x, this.position.z, this.position.y);
+    const ground = terrain.height(this.position.x, this.position.z);
+    this.raised = floor !== null && floor > ground;
+    this.position.y = THREE.MathUtils.damp(this.position.y, this.raised ? floor! : ground, 18, dt);
     this.character.root.rotation.set(0, this.heading, this.lean, 'YXZ');
     this.character.update(dt, this.speed);
   }

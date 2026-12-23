@@ -12,7 +12,7 @@ const BOTTOMS = ['#1E5B3A', '#7A1636', '#C08A1E', '#28304A', '#6B4A2E'];
 const NEAR = 38;
 const FAR = 120;
 
-interface Walker {
+export interface Walker {
   human: Human;
   /** Directed edge, distance along it and which side of the street (+1 left, -1 right). */
   d: number;
@@ -24,6 +24,8 @@ interface Walker {
   phase: number;
   pending: number;
   stuck: number;
+  /** Gone for a ride. */
+  away?: boolean;
 }
 
 /** Background people walking the real streets around you. They aren't clickable. */
@@ -61,8 +63,49 @@ export class Pedestrians {
     return this.p;
   }
 
+  private hailed: Walker | null = null;
+  /** Someone on a scooty has stopped beside this person: they stop too and look round. */
+  hail(w: Walker | null) {
+    this.hailed = w;
+  }
+
+  near(x: number, z: number, reach: number) {
+    let best: Walker | null = null;
+    for (const w of this.walkers) {
+      if (w.d < 0 || w.away) continue;
+      const d = Math.hypot(w.human.root.position.x - x, w.human.root.position.z - z);
+      if (d < reach) {
+        reach = d;
+        best = w;
+      }
+    }
+    return best;
+  }
+
+  borrow(w: Walker) {
+    w.away = true;
+    this.group.remove(w.human.root);
+  }
+
+  /** Sets them walking again from here. */
+  giveBack(w: Walker, x: number, z: number, heading: number) {
+    const st = this.streets;
+    w.away = false;
+    w.stuck = 0;
+    w.current = 0;
+    this.group.add(w.human.root);
+    w.human.root.position.set(x, terrain.height(x, z), z);
+    w.human.root.rotation.set(0, heading, 0);
+    const n = st.nearest(x, z, 60, (e) => st.cls[e] >= Road.Primary);
+    if (n.edge < 0) return;
+    w.d = n.edge * 2;
+    w.s = n.s;
+    st.sample(w.d, w.s, this.p);
+    w.side = Math.sign((x - this.p.x) * this.p.dz - (z - this.p.z) * this.p.dx) || 1;
+  }
+
   scatter(x: number, z: number) {
-    for (const w of this.walkers) this.spawn(w, x, z, 7);
+    for (const w of this.walkers) if (!w.away) this.spawn(w, x, z, 7);
   }
 
   private spawn(w: Walker, x: number, z: number, near = NEAR) {
@@ -92,23 +135,29 @@ export class Pedestrians {
     for (const w of this.walkers) {
       const root = w.human.root;
       const pos = root.position;
+      if (w.away) {
+        w.human.setDetail(camera.position.distanceTo(new THREE.Vector3(at.x, 1, at.z)));
+        w.human.update(dt, 0);
+        continue;
+      }
       if (w.d < 0 || Math.hypot(pos.x - at.x, pos.z - at.z) > FAR + 25 || w.stuck > 2.5) {
         this.spawn(w, at.x, at.z);
         continue;
       }
       // Walk towards a point a little way along the path; corners round themselves.
       const goal = this.lane(w, w.s + 1.3);
-      const want = Math.atan2(goal.x - pos.x, goal.z - pos.z);
+      const stopped = w === this.hailed;
+      const want = stopped ? Math.atan2(at.x - pos.x, at.z - pos.z) : Math.atan2(goal.x - pos.x, goal.z - pos.z);
       root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 5));
       const blocked = player && (pos.x + Math.sin(root.rotation.y) * 0.9 - player.x) ** 2 + (pos.z + Math.cos(root.rotation.y) * 0.9 - player.z) ** 2 < 0.8;
-      w.current = THREE.MathUtils.damp(w.current, blocked ? 0 : w.speed, 6, dt);
+      w.current = THREE.MathUtils.damp(w.current, blocked || stopped ? 0 : w.speed, 6, dt);
       const step = w.current * dt;
       const [x0, z0] = [pos.x, pos.z];
       pos.x += Math.sin(root.rotation.y) * step;
       pos.z += Math.cos(root.rotation.y) * step;
       this.colliders.resolve(pos, 0.28);
       const moved = Math.hypot(pos.x - x0, pos.z - z0);
-      w.stuck = !blocked && step > 0 && moved < step * 0.4 ? w.stuck + dt : Math.max(0, w.stuck - dt);
+      w.stuck = !blocked && !stopped && step > 0 && moved < step * 0.4 ? w.stuck + dt : Math.max(0, w.stuck - dt);
       if (Math.hypot(goal.x - pos.x, goal.z - pos.z) < 3) w.s += step;
       if (w.s > st.length[w.d >> 1]) {
         const options = st.out[st.end(w.d)].filter((d) => d >> 1 !== w.d >> 1 && st.cls[d >> 1] >= Road.Primary);

@@ -3,6 +3,7 @@
  * true to scale. Data: © OpenStreetMap contributors and Overture Maps Foundation (ODbL); see scripts/map/.
  */
 import type { MetroMap } from './metro';
+import type { Site } from './towers';
 
 export interface Landmark {
   id: string;
@@ -36,6 +37,8 @@ export interface MapMeta {
   names: string[];
   landmarks: Landmark[];
   campuses: Landmark[];
+  /** Outlines of the famous buildings that have a model of their own. */
+  sites: Site[];
   metro: MetroMap;
   /** Outline of the part of the city that is built. */
   cover: number[][];
@@ -144,5 +147,6 @@ const AREAS: Array<[string, number, number]> = [
   ['Vadapalani', 13.05, 80.212], ['Virugambakkam', 13.049, 80.195], ['Ashok Nagar', 13.036, 80.211], ['Koyambedu', 13.071, 80.197], ['Arumbakkam', 13.067, 80.21], ['Anna Nagar', 13.085, 80.21],
   ['Mogappair', 13.083, 80.178], ['Ambattur Estate', 13.096, 80.165], ['St. Thomas Mount', 13.0, 80.197], ['Meenambakkam', 12.985, 80.172], ['Pallavaram', 12.968, 80.151], ['Chromepet', 12.951, 80.14],
   ['Tambaram', 12.925, 80.119], ['MEPZ', 12.943, 80.123], ['Perungalathur', 12.905, 80.095], ['Vandalur', 12.89, 80.081], ['Urapakkam', 12.867, 80.069], ['Guduvanchery', 12.845, 80.06],
+  ['Avadi', 13.119, 80.102], ['HVF Estate', 13.134, 80.108], ['Vel Tech, Avadi', 13.177, 80.098], ['Kovilpadagai', 13.152, 80.099], ['Ambattur', 13.114, 80.153], ['Thirumullaivoyal', 13.121, 80.132], ['Korattur', 13.108, 80.184], ['Padi', 13.1, 80.192],
   ['Kattankulathur', 12.825, 80.046], ['Pallikaranai', 12.948, 80.208], ['Thirumudivakkam Road', 12.955, 80.175],
 ];

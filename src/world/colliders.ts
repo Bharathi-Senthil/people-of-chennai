@@ -78,9 +78,10 @@ export class Colliders {
     return set;
   }
 
-  /** Pushes a circle out of everything it overlaps. Mutates and returns pos. */
-  resolve(pos: { x: number; z: number }, r: number) {
+  /** Pushes a circle out of everything it overlaps. Mutates and returns pos. With `feet` well above a thing, one walks over it. */
+  resolve(pos: { x: number; z: number }, r: number, feet = 0) {
     for (const s of this.near(pos.x, pos.z, r)) {
+      if (feet > 1 && s.h < feet + 0.35) continue;
       if (pos.x < s.minX - r || pos.x > s.maxX + r || pos.z < s.minZ - r || pos.z > s.maxZ + r) continue;
       const p = s.pts;
       let best = Infinity;
