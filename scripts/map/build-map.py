@@ -601,6 +601,73 @@ def main():
     clear = unary_union(cleared)
     shapely.prepare(clear)
 
+    # --- temples, churches and mosques: each on its real plot, facing its street --------------------------------------
+    worship, taken = [], []
+    outlines = [q for r, g in build for q in polys(g, 9)]
+    outline_t = STRtree(outlines)
+    streets_t = STRtree([r[0] for r in G['roads'] if r[1] not in FOOT and r[1] not in ('rail', 'runway')])
+    lanes = [r for r in G['roads'] if r[1] not in FOOT and r[1] not in ('rail', 'runway')]
+    first = SRC.split(',')[0]
+    known = [(q, 6) for q in json.load(open(os.path.join(first, 'worship.json')))]
+    for f in sorted(os.listdir(first)):  # from places.py; pins, so not beside one that OpenStreetMap already has
+        if f.startswith('worship-'):
+            known += [(q, 45) for q in json.load(open(os.path.join(first, f)))]
+    for (lo, la, kind, name), apart in known:
+        p = Point(xz(lo, la))
+        if not COVER.contains(p) or clear.distance(p) < 12 or any(p.distance(t) < apart for t in taken):
+            continue
+        near = [outlines[i] for i in outline_t.query(p.buffer(12)) if outlines[i].distance(p) < 11 and 14 < outlines[i].area < 2200]
+        if near:
+            g = min(near, key=lambda q: (round(q.distance(p)), abs(q.area - 150)))
+        else:  # not drawn on the map: a small shrine beside the road, if there is room for one
+            g = p.buffer(2.6, cap_style='square')
+            if len(outline_t.query(g.buffer(.6), predicate='intersects')):
+                continue
+        j = streets_t.query_nearest(g.centroid, max_distance=90)
+        if not len(j):
+            continue
+        line, _, w, _ = lanes[int(j[0])]
+        if line.distance(g) < w / 2 + .3:
+            g = max(polys(g.difference(line.buffer(w / 2 + .5))) or [Polygon()], key=lambda q: q.area)
+            if g.area < 9:
+                continue
+        c = g.centroid
+        to = shapely.ops.nearest_points(line, c)[0]
+        rr = np.asarray(g.minimum_rotated_rectangle.exterior.coords)[:4]
+        mid = rr.mean(0)
+        a, b = rr[1] - rr[0], rr[2] - rr[1]
+        want = np.array([to.x - c.x, to.y - c.y])
+        axis, side = max(((v, o) for v, o in ((a, b), (-a, b), (b, a), (-b, a))), key=lambda t: np.dot(t[0], want) / (np.hypot(*t[0]) + 1e-6))
+        taken.append(g)
+        worship.append([kind, round(float(mid[0]), 1), round(float(mid[1]), 1), round(math.atan2(axis[0], axis[1]), 3), round(float(np.hypot(*side)), 1), round(float(np.hypot(*axis)), 1), name])
+    # Petrol stations: a canopy on the real spot, long side to the road.
+    for lo, la, what, name in json.load(open(os.path.join(SRC.split(',')[0], 'pois.json'))):
+        p = Point(xz(lo, la))
+        if what != 'fuel' or not COVER.contains(p) or clear.distance(p) < 12 or any(p.distance(t) < 14 for t in taken):
+            continue
+        j = [i for i in streets_t.query(p.buffer(45)) if lanes[i][1] not in ('service', 'track', 'unknown')]
+        if not j:
+            continue
+        line, _, w, _ = lanes[min(j, key=lambda i: lanes[i][0].distance(p))]
+        q = shapely.ops.nearest_points(line, p)[0]
+        v = np.array([q.x - p.x, q.y - p.y])
+        off = float(np.hypot(*v))
+        if off < 1:
+            continue
+        v /= off
+        back = max(off, w / 2 + 8.5)
+        c = np.array([q.x, q.y]) - v * back
+        s = np.array([v[1], -v[0]])
+        g = Polygon([c + s * a * 7 + v * b * 4.5 for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        if any(lanes[i][0].distance(g) < lanes[i][2] / 2 for i in streets_t.query(g.buffer(9)) if lanes[i][1] != 'service'):
+            continue
+        taken.append(g)
+        worship.append(['fuel', round(float(c[0]), 1), round(float(c[1]), 1), round(math.atan2(v[0], v[1]), 3), 14, 9, name])
+    json.dump(worship, open(os.path.join(OUT, 'worship.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+    print('worship', len(worship))
+    clear = unary_union([clear] + [t.buffer(.4) for t in taken])
+    shapely.prepare(clear)
+
     # --- IT campuses: their real blocks become glass offices --------------------------------------------------------
     campuses, offices = [], []
     for m in json.load(open(os.path.join(HERE, 'campuses.json'))):
@@ -627,7 +694,9 @@ def main():
     learned = STRtree([g for r, g in use if r['class'] in ('university', 'college', 'school', 'hospital', 'military') and g.geom_type != 'Point'] + [Point(xz(80.0985, 13.1772)).buffer(420)])
 
     # --- buildings: heights are mostly unmapped, so they are estimated from size and street ------------------------
+    works = STRtree([q for r, g in use if r['class'] == 'industrial' for q in polys(g)])
     G['buildings'] = []
+    named = []
     big_roads = STRtree([r[0] for r in G['roads'] if r[1] in ('primary', 'secondary', 'trunk')])
     glass = {'commercial', 'office', 'hotel'}
     civic = {'school', 'university', 'college', 'hospital', 'church', 'temple', 'mosque', 'public', 'library', 'post_office', 'government', 'train_station'}
@@ -635,7 +704,7 @@ def main():
     for r, g in build:
         for p in polys(g, 8):
             c = p.centroid
-            if clear.contains(c) or p.intersection(clear).area > p.area * .4 or p.area > 60000 or r['class'] == 'roof':
+            if (clear.intersects(p) and (clear.contains(c) or p.intersection(clear).area > p.area * .4)) or p.area > 60000 or r['class'] == 'roof':
                 continue
             a = p.area
             u = rnd(c.x, c.y)
@@ -666,7 +735,9 @@ def main():
                     floors = max(3, at_work[0][1] + int(u * 5) - 2 - (3 if a < 700 else 0))
             elif cls in civic or a > 60 and (len(learned.query(c, predicate='within')) or len(office_t.query(c, predicate='within'))):
                 kind = 4
-            elif a > 2600 or cls in ('industrial', 'warehouse', 'garage'):
+            elif floors > 4 and (a > 2600 or cls in ('industrial', 'warehouse') and a > 700):
+                kind = 3  # nothing this tall is a shed: a hotel, a mall, an office block
+            elif a > 2600 or cls in ('industrial', 'warehouse', 'garage') or (a > 300 and floors < 3 and cls not in glass and len(works.query(c, predicate='within'))):
                 kind = 5
             elif cls in glass and a > 250 or (main and 380 < a < 2600 and u > .72):
                 kind = 3
@@ -679,6 +750,9 @@ def main():
                 kind = 2
             else:
                 kind = 0
+            title = r['names'] and (dict(r['names'].get('common') or []).get('en') or r['names'].get('primary'))
+            if title and a > 350 and (kind in (3, 5) or cls in glass) and len(title) < 32:
+                named.append((len(G['buildings']), title))
             G['buildings'].append((p, int(max(1, floors)), kind, 0))
     G['buildings_t'] = STRtree([b[0] for b in G['buildings']])
     G['campus'] = [o[0].buffer(-4) for o in offices]
@@ -748,7 +822,16 @@ def main():
     walls_t = STRtree([r[0] for r in G['roads'] if r[1] not in FOOT and r[1] not in ('rail', 'runway')])
     ways = [r for r in G['roads'] if r[1] not in FOOT and r[1] not in ('rail', 'runway')]
     signs, used = [], defaultdict(list)
-    for lo, la, what, name in json.load(open(os.path.join(SRC.split(',')[0], 'pois.json'))):
+    first = SRC.split(',')[0]
+    pois = json.load(open(os.path.join(first, 'pois.json')))
+    for f in sorted(os.listdir(first)):  # what places.py picked for single areas; OpenStreetMap goes first
+        if f.startswith('pois-'):
+            plain = lambda t: ''.join(ch for ch in t.lower() if ch.isalpha())[:8]
+            have = defaultdict(list)
+            for q in pois:
+                have[plain(q[3])].append(q)
+            pois += [q for q in json.load(open(os.path.join(first, f))) if not any(abs(q[0] - h[0]) < .0009 and abs(q[1] - h[1]) < .0009 for h in have[plain(q[3])])]
+    for lo, la, what, name in pois:
         p = Point(xz(lo, la))
         if not COVER.contains(p):
             continue
@@ -784,7 +867,28 @@ def main():
         s, row = place
         taken.append(place)
         q = a + (b - a) * s / ln
-        signs.append([round(float(q[0]), 1), round(float(q[1]), 1), round(math.atan2(out[0], out[1]), 2), round(width, 1), row, what, name])
+        # Open ground in front, for a counter and what is on show.
+        ahead = LineString([q + out * .3, q + out * 6])
+        room = min([ways[j][0].buffer(ways[j][2] / 2).distance(Point(*q)) for j in walls_t.query(ahead.buffer(8))] + [G['buildings'][j][0].distance(Point(*(q + out * .4))) + .4 for j in fronts.query(ahead) if j != i and G['buildings'][j][0].intersects(ahead)] + [6])
+        signs.append([round(float(q[0]), 1), round(float(q[1]), 1), round(math.atan2(out[0], out[1]), 2), round(width, 1), row, what, name, round(room, 1)])
+    # Names of office blocks and works, high on the wall that faces the biggest street near by.
+    for i, name in named:
+        g, floors, kind, _ = G['buildings'][i]
+        c = np.asarray(shapely.geometry.polygon.orient(g.simplify(.6), 1).exterior.coords)
+        best = None
+        for a, b in zip(c, c[1:]):
+            ln = float(np.hypot(*(b - a)))
+            if ln < 7:
+                continue
+            out = np.array([(b - a)[1], -(b - a)[0]]) / ln
+            q = (a + b) / 2
+            seen_from = min([ways[j][0].distance(Point(*(q + out * 4))) + CLASS[ways[j][1]] * 9 for j in walls_t.query(Point(*q).buffer(70))] + [200])
+            if best is None or seen_from - ln * .4 < best[0]:
+                best = (seen_from - ln * .4, q, out, ln)
+        if best:
+            _, q, out, ln = best
+            top = floors * 3.6 + 1 if kind == 3 else max(5.5, floors * 3.4) if kind == 5 else floors * 3.1
+            signs.append([round(float(q[0]), 1), round(float(q[1]), 1), round(math.atan2(out[0], out[1]), 2), round(min(ln * .7, 5 + len(name) * .28), 1), round((top - .75 - 3.47) / 3.1, 2), 'building', name, 0])
     json.dump(signs, open(os.path.join(OUT, 'signs.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
     print('signs', len(signs))
 

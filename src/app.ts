@@ -14,7 +14,7 @@ import { Evicted } from './entities/evicted';
 import { HumanLibrary } from './entities/humans';
 import { Npc } from './entities/npc';
 import { Hangouts } from './entities/hangouts';
-import { Pedestrians, dressed } from './entities/pedestrians';
+import { outdoors, Pedestrians, dressed } from './entities/pedestrians';
 import { Player } from './entities/player';
 import { shades } from './entities/shades';
 import { loadBikes } from './entities/bikes';
@@ -34,7 +34,9 @@ import { createMaterials, decalTexture, shopSignTexture, windTime, type Material
 import { Lift } from './entities/lift';
 import { BusStops } from './world/busstops';
 import { Metro, type Train } from './world/metro';
+import { Shopfronts } from './world/shopfronts';
 import { Signboards } from './world/signboards';
+import { Worship } from './world/worship';
 import { Towers } from './world/towers';
 import { Signals } from './world/signals';
 import { Surfaces } from './world/surfaces';
@@ -105,6 +107,9 @@ export class App {
   private live = false;
   private townGlow = new THREE.HemisphereLight('#b9b4b4', '#e8b98a', 0);
   private boards!: Signboards;
+  private shops?: Shopfronts;
+  private worship!: Worship;
+  private dressed = -1;
   private stops!: BusStops;
   private lift!: Lift;
   /** Riding as a passenger. `wish`: wants to get down at the next chance. */
@@ -305,11 +310,16 @@ export class App {
         this.traffic.park(spawn.x + c * 1.7 + n * 1.2, spawn.z - n * 1.7 + c * 1.2, spawn.heading + 1.2);
         this.metro = new Metro(this.materials, colliders, this.geo.meta.metro, this.streets, (x, z) => (!this.city.has(x, z) ? 'unknown' : this.city.ground(x, z) === Ground.Road || !this.city.open(x, z) || colliders.blocked(x, z, 0.4) ? 'taken' : 'free'));
         this.boards = new Signboards(this.renderer);
+        this.shops = new Shopfronts(this.materials, colliders, (x, z, r) => this.boards.near(x, z, r), (x, z, r) => this.city.fronts(x, z, r), this.lite ? 16 : COARSE ? 24 : 44, this.lite || COARSE);
+        this.worship = new Worship(this.materials, colliders);
+        await Promise.all([this.worship.load(), this.boards.loaded]);
+        this.worship.update(spawn.x, spawn.z, 4);
+        this.shops.update(0, spawn.x, spawn.z, this.daylight.hour, true);
         this.traffic.stops = this.stops;
         this.traffic.spare = (x, z, r) => this.city.has(x, z) && this.city.ground(x, z) !== Ground.Road && !colliders.blocked(x, z, r);
         this.metro.settle(spawn.x, spawn.z, this.lite ? 200 : 500);
         this.traffic.scatter(spawn.x, spawn.z);
-        this.scene.add(this.signals.group, this.traffic.group, this.animals.group, this.metro.group, this.boards.mesh, this.stops.group);
+        this.scene.add(this.signals.group, this.traffic.group, this.animals.group, this.metro.group, this.boards.mesh, this.stops.group, this.shops.group, this.worship.group);
         this.follow.colliders = colliders;
         this.map.build(this.city, this.geo, streets);
         this.player = new Player(this.dress(), new THREE.Vector3(spawn.x, terrain.height(spawn.x, spawn.z), spawn.z), colliders);
@@ -324,9 +334,9 @@ export class App {
         }
         this.settle();
         this.ui.setMet(this.metCount(), PEOPLE.length);
-        this.pedestrians = new Pedestrians(this.humans, SEED + 3, this.lite ? 5 : COARSE ? 12 : 22, streets, colliders);
+        this.pedestrians = new Pedestrians(this.humans, SEED + 3, this.lite ? 5 : COARSE ? 13 : 30, streets, colliders);
         this.pedestrians.scatter(spawn.x, spawn.z);
-        this.hangouts = new Hangouts(this.humans, SEED + 5, this.lite ? 5 : COARSE ? 12 : 26, colliders, (x, z, r) => this.city.greenery.stands(x, z, r), (x, z) => this.city.ground(x, z), this.stops, dressed);
+        this.hangouts = new Hangouts(this.humans, SEED + 5, this.lite ? 8 : COARSE ? 18 : 44, colliders, (x, z, r) => this.city.greenery.stands(x, z, r), (x, z) => this.city.ground(x, z), this.stops, (x, z, r) => this.lively(x, z, r), dressed);
         this.hangouts.scatter(spawn.x, spawn.z);
         this.scene.add(this.pedestrians.group, this.hangouts.group);
         this.lift = new Lift(this.npcs, this.pedestrians, this.geo, colliders);
@@ -509,6 +519,8 @@ export class App {
       await this.city.prepare(x, z);
       this.landmarks.update(x, z, 5, 700);
       this.towers.update(x, z, 3, 900);
+      this.worship.update(x, z, 6);
+      this.shops!.update(0, x, z, this.daylight.hour, true);
       const spot = pick?.();
       if (spot) heading = spot.heading;
       const p = spot ?? this.freeSpot(x, z, 0.5);
@@ -597,9 +609,16 @@ export class App {
     this.lampGlow();
     this.lightUp(here.x, here.z);
     this.boards?.update(here.x, here.z);
+    if (this.shops) {
+      if (this.dressed !== this.city.dressed) this.shops.refresh();
+      this.dressed = this.city.dressed;
+      this.shops.update(dt, here.x, here.z, day.hour);
+      this.worship.update(here.x, here.z);
+    }
     this.stops?.update(here.x, here.z);
     this.sea?.update(this.t, here.x, here.z);
     this.signals?.update(dt, here.x, here.z);
+    if (this.pedestrians && this.hangouts) this.pedestrians.share = this.hangouts.share = outdoors(day.hour) * (1 - 0.6 * day.rain);
     this.hangouts?.update(dt, this.camera, here);
     this.pedestrians?.update(dt, this.mode === 'play' ? this.focus : null, this.camera, here);
     this.evicted = this.evicted.filter((e) => {
@@ -1061,6 +1080,12 @@ export class App {
   }
 
   /** Lamps, shop lights and signs come up as it gets dark. */
+  /** Shops that are open and places of worship at their hours, for the people who go there. */
+  private *lively(x: number, z: number, reach: number) {
+    if (this.shops) yield* this.shops.stands(x, z, reach);
+    yield* this.worship.stands(x, z, reach, this.daylight.hour);
+  }
+
   private lampGlow() {
     const on = night.lamps.value;
     const set = (m: THREE.Material, v: number) => ((m as THREE.MeshStandardMaterial).emissiveIntensity = v);
@@ -1379,7 +1404,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   /** Read-only state for automated checks. */
   snapshot() {
     const p = this.player ? this.focus : this.spawn;
-    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, mine: this.traffic?.mine.kind, hanging: this.hangouts?.count ?? 0, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, mine: this.traffic?.mine.kind, hanging: this.hangouts?.count ?? 0, open: [...(this.shops?.stands(p.x, p.z, 90) ?? [])].length, worship: this.worship?.count ?? 0, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
   }
 
   private metCount() {

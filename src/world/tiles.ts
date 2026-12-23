@@ -22,6 +22,7 @@ interface Tile {
   wanted: boolean;
   grid: Uint8Array;
   solids: Solid[];
+  fronts?: Float32Array;
 }
 
 const T = 256;
@@ -168,6 +169,8 @@ export class City {
         t.detail = this.build(m.meshes, false);
         this.group.add(t.detail);
         this.greenery.add(m.key, m.trees, m.lamps, this.colliders, m.walls, m.props);
+        t.fronts = m.fronts;
+        this.dressed++;
         for (const o of t.base.children) if (o.name === 'canopy') o.visible = false;
       }
     }
@@ -215,6 +218,7 @@ export class City {
     if (t.detail) City.free(t.detail);
     for (const o of t.base.children) if (o.name === 'canopy') o.visible = true;
     t.detail = null;
+    t.fronts = undefined;
     t.wanted = false;
     this.greenery.remove(t.key, this.colliders);
   }
@@ -244,6 +248,17 @@ export class City {
     if (x < x0 + 20 || x > x1 - 20 || z < z0 + 20 || z > z1 - 20) return false;
     const g = this.ground(x, z);
     return g !== Ground.Water && g !== Ground.Ocean;
+  }
+
+  /** Counts tiles as they get their detail, so others know when to look again. */
+  dressed = 0;
+
+  /** Shop walls round a point: x, z, bearing, width, row of the made-up name, open ground before it. */
+  *fronts(x: number, z: number, reach: number): Generator<number[]> {
+    for (const t of this.tiles.values()) {
+      if (!t.fronts || t.x > x + reach || t.x + T < x - reach || t.z > z + reach || t.z + T < z - reach) continue;
+      for (let i = 0; i < t.fronts.length; i += 6) if (Math.hypot(t.fronts[i] - x, t.fronts[i + 1] - z) < reach) yield Array.from(t.fronts.subarray(i, i + 6));
+    }
   }
 
   /** Loaded tiles, for the map. */

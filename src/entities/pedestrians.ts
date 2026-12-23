@@ -18,6 +18,12 @@ export function dressed(rng: Rng, model: ModelId): HumanLook {
   const list = /saree/.test(model) ? SAREES : /kurti|hijab/.test(model) ? KURTIS : /tee|lungi|w-shirt/.test(model) ? TEES : model === 'm-veshti' ? ['#f1ece0', '#f1ece0', '#dfe0dc', '#d9cfae'] : SHIRTS;
   return { model, skin: rng.pick(SKIN), top: rng.pick(list), bottom: rng.pick(PLAIN) };
 }
+/** How much of the town is out of doors at an hour, 0..1: the morning rush, a slack afternoon, the evening's shopping. */
+const BUSY = [0.08, 0.06, 0.05, 0.05, 0.12, 0.3, 0.55, 0.75, 1, 1, 0.85, 0.75, 0.75, 0.65, 0.55, 0.6, 0.8, 1, 1, 1, 0.9, 0.65, 0.4, 0.18, 0.08];
+export const outdoors = (hour: number) => {
+  const i = Math.floor(hour) % 24;
+  return BUSY[i] + (BUSY[i + 1] - BUSY[i]) * (hour % 1);
+};
 const NEAR = 38;
 const FAR = 120;
 
@@ -33,6 +39,8 @@ export interface Walker {
   phase: number;
   pending: number;
   stuck: number;
+  /** Not out at this hour. */
+  home?: boolean;
   /** Gone for a ride. */
   away?: boolean;
 }
@@ -71,6 +79,9 @@ export class Pedestrians {
     this.p.z -= this.p.dx * off;
     return this.p;
   }
+
+  /** 0..1, see `outdoors`. */
+  share = 1;
 
   private hailed: Walker | null = null;
   /** Someone on a scooty has stopped beside this person: they stop too and look round. */
@@ -114,7 +125,16 @@ export class Pedestrians {
   }
 
   scatter(x: number, z: number) {
-    for (const w of this.walkers) if (!w.away) this.spawn(w, x, z, 7);
+    this.walkers.forEach((w, i) => {
+      if (w.away) return;
+      if (i < this.share * this.walkers.length) this.spawn(w, x, z, 7);
+      else this.goIn(w);
+    });
+  }
+
+  private goIn(w: Walker) {
+    w.d = -1;
+    w.human.root.visible = false;
   }
 
   private spawn(w: Walker, x: number, z: number, near = NEAR) {
@@ -141,6 +161,7 @@ export class Pedestrians {
   update(dt: number, player: THREE.Vector3 | null, camera: THREE.Camera, at: { x: number; z: number }) {
     this.frame++;
     const st = this.streets;
+    this.walkers.forEach((w, i) => (w.home = i >= this.share * this.walkers.length));
     for (const w of this.walkers) {
       const root = w.human.root;
       const pos = root.position;
@@ -148,6 +169,13 @@ export class Pedestrians {
         w.human.setDetail(camera.position.distanceTo(new THREE.Vector3(at.x, 1, at.z)));
         w.human.update(dt, 0);
         continue;
+      }
+      if (w.home) {
+        // Late, or early: at home, once out of sight.
+        if (w.d < 0 || pos.distanceTo(camera.position) > 45) {
+          this.goIn(w);
+          continue;
+        }
       }
       if (w.d < 0 || Math.hypot(pos.x - at.x, pos.z - at.z) > FAR + 25 || w.stuck > 2.5) {
         this.spawn(w, at.x, at.z);

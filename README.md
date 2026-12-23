@@ -64,7 +64,9 @@ Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds t
 a visitor downloads only what is near). As you move, a web worker turns tiles into geometry: painted walls and roofs out
 to about 1.2 km, and shops, balconies, sunshades, water tanks, kerbs, markings, lamps and trees within about 200 m.
 Building heights, trees and the colour of roofs and ground are read from satellite data (`scripts/map/satellite.py`); facades are invented, in the styles and paints one sees on Chennai streets. Shop names come from OpenStreetMap where they are
-mapped (4,800 of them); other shops only show their trade.
+mapped (4,800 of them), and for areas worked through one by one also from Overture's places; other shops only show their trade.
+Shops near you are open rooms with goods and keepers, and close at night (`world/shopfronts.ts`); temples, churches, mosques and petrol
+stations stand on their real plots (`world/worship.ts`). What is real in an area and what is not is written down in `docs/areas/`.
 
 Window, sign and railing textures are painted on canvases at load; walls, roads, sand, grass, bark and leaves
 use CC0 scans laid over the geometry in world space (`world/surfaces.ts`).
@@ -118,7 +120,7 @@ pip install overturemaps pyarrow shapely numpy mapbox_earcut rasterio pillow
 for t in building segment water land land_use infrastructure; do
   overturemaps download --bbox=80.020,12.790,80.300,13.200 -f geoparquet --type=$t -o data/$t.parquet
 done
-python scripts/map/extract-osm.py tamil_nadu-latest.osm.pbf data   # shop names and bus stops
+python scripts/map/extract-osm.py tamil_nadu-latest.osm.pbf data   # shop names, places of worship, bus stops
 python scripts/map/satellite.py data heights && python scripts/map/satellite.py data trees && python scripts/map/satellite.py data colour
 python scripts/map/build-map.py data public/map
 ```

@@ -39,7 +39,7 @@ export type Reply =
   | { type: 'ready' }
   | { type: 'tile'; pack: string; key: string; x: number; z: number; meshes: Mesh[]; solids: Solids; grid: Uint8Array }
   | { type: 'packDone'; pack: string }
-  | { type: 'detail'; key: string; meshes: Mesh[]; trees: Float32Array; lamps: Float32Array; walls: Float32Array; props: Float32Array };
+  | { type: 'detail'; key: string; meshes: Mesh[]; trees: Float32Array; lamps: Float32Array; walls: Float32Array; props: Float32Array; fronts: Float32Array };
 
 const cache = new Map<string, Tile>();
 let meta: MapMeta;
@@ -189,7 +189,42 @@ const GROUND: Array<[Mat, string, number]> = [
   ['canal', '#4b5a4a', 0.012], ['court', '#a78e68', 0.06], ['ballast', '#7d766c', 0.07], ['paving', '#aaa294', 0.04],
 ];
 
+/** Marks the walls with a street within a dozen metres in front of them. */
+function lookAround(t: Tile) {
+  const n = T / 2;
+  const at = (x: number, z: number) => {
+    const [i, j] = [Math.floor((x - t.tx * T) / 2), Math.floor((z - t.tz * T) / 2)];
+    return i >= 0 && j >= 0 && i < n && j < n ? t.grid[j * n + i] : 0;
+  };
+  for (const h of t.buildings) {
+    h.sees = Array.from({ length: h.pts.length / 2 }, (_, i) => {
+      const f = wall(h, i);
+      if (f.len < 2.4) return false;
+      for (let d = 1.5; d < 12; d += 2) {
+        const g = at(f.x + f.ex * f.len * 0.5 + f.nx * d, f.z + f.ez * f.len * 0.5 + f.nz * d);
+        if (g === 1 || g === 2) return true;
+      }
+      return false;
+    });
+  }
+}
+
+/** Real shops by tile, x and z: nobody builds a compound wall across a shop. */
+const trade = new Map<string, number[]>();
+const isShop = (h: Building, f: Frame) => {
+  const l = trade.get(`${Math.floor((f.x + f.ex * f.len * 0.5) / T)},${Math.floor((f.z + f.ez * f.len * 0.5) / T)}`);
+  if (!l) return false;
+  for (let i = 0; i < l.length; i += 2) for (let k = 0; k < h.pts.length / 2; k++) {
+    const w = wall(h, k);
+    const s = (l[i] - w.x) * w.ex + (l[i + 1] - w.z) * w.ez;
+    if (s > -0.5 && s < w.len + 0.5 && Math.abs((l[i] - w.x) * w.nx + (l[i + 1] - w.z) * w.nz) < 1.2) return true;
+  }
+  return false;
+};
+
 function makeBase(t: Tile): Mesh[] {
+  lookAround(t);
+  const lived = Math.min(255, t.buildings.length * 3);
   const out = new Out();
   const x0 = t.tx * T;
   const z0 = t.tz * T;
@@ -203,7 +238,8 @@ function makeBase(t: Tile): Mesh[] {
       const z = z0 + s.v[i + 1] / 100;
       // The beach shelves away under the surf.
       const yy = s.kind === 4 ? y - Math.max(0, 14 - (coastAt(meta.coast, z) - x)) * 0.04 : y;
-      b.vert(x, yy, z, 0, 1, 0, x / 11, -z / 11, c);
+      // Bare ground carries how built-up the place is: yards get cemented over.
+      b.vert(x, yy, z, 0, 1, 0, x / 11, -z / 11, c, 1, s.kind === 0 ? lived : 255);
     }
     for (let i = 0; i < s.i.length; i += 3) {
       const [p, q, r] = [s.i[i], s.i[i + 1], s.i[i + 2]];
@@ -307,14 +343,15 @@ function skinOf(h: Building, i: number, len: number) {
   const bays = Math.max(1, Math.round(len / 3));
   const u = hash(h.seed * 31, 5);
   const own = h.kind === 4 ? 4 : h.kind === 0 && h.floors < 3 ? (u < 0.6 ? 2 : 0) : h.floors > 3 ? (u < 0.62 ? 1 : 0) : u < 0.28 ? 1 : u < 0.5 ? 2 : 0;
-  const plain = h.kind !== 4 && i !== h.front && hash(h.seed * 53, i) < 0.6;
+  // Nobody designs a side that only faces the neighbour.
+  const plain = h.kind !== 4 && i !== h.front && hash(h.seed * 53, i) < (h.sees?.[i] ? 0.08 : 0.6);
   const start = Math.floor(hash(h.seed * 97, i) * 240);
   return { bays, layer: plain ? 3 : own, off: start / 4, start };
 }
 
 const RAILS = ['#2B2E33', '#2B2E33', '#F2F0EA', '#2F5D43', '#3F6F6B'];
 
-function dress(out: Out, h: Building) {
+function dress(out: Out, h: Building, fronts: number[]) {
   const n = h.pts.length / 2;
   const R = (k: number) => hash(h.seed * 1000, k);
   const y = 0;
@@ -366,6 +403,32 @@ function dress(out: Out, h: Building) {
     const ph = h.kind === 5 ? 0.35 : 0.85;
     out.box('flat', f, 0, f.len, h.h - 0.2, h.h + ph, -0.16, 0.012, h.color);
     out.box('flat', f, -0.03, f.len + 0.03, h.h + ph, h.h + ph + 0.07, -0.2, 0.05, '#CFCBC1');
+    if (h.kind === 5 && f.len > 4) {
+      // Works and godowns: brick piers, a band of louvred glass under the eaves, roller shutters and a sheet canopy at the gate side.
+      const n5 = Math.max(1, Math.round(f.len / 4.6));
+      const b5 = f.len / n5;
+      const metal = ['#5f7f8f', '#7c8488', '#4f6f5f', '#8a5a48'][Math.floor(R(60) * 4)];
+      const tall = h.h > 7.4;
+      for (let k = 0; k <= n5; k++) out.box('flat', f, Math.max(0, k * b5 - 0.17), Math.min(f.len, k * b5 + 0.17), 0, h.h - 0.2, 0, 0.14, trim, 0.92);
+      for (let k = 0; k < n5; k++) {
+        const m = (k + 0.5) * b5;
+        const gate = front && n5 > 1 && k % 3 === Math.floor(R(61) * 3) && b5 > 3.4;
+        for (const y0 of tall && !gate ? [1.1, h.h - 2.1] : [Math.max(h.h - 2.1, gate ? 3.9 : 1.3)]) {
+          if (y0 + 1.25 > h.h) continue;
+          out.box('window', f, m - b5 * 0.36, m + b5 * 0.36, y0, y0 + 1.15, 0.0, 0.03, '#39484d');
+          for (let q = 0; q < 5; q++) out.box('flat', f, m - b5 * 0.37, m + b5 * 0.37, y0 + q * 0.27, y0 + q * 0.27 + 0.05, 0.03, 0.07, '#b9b4a8');
+          for (const q of [-0.37, 0, 0.37]) out.box('flat', f, m + b5 * q - 0.03, m + b5 * q + 0.03, y0, y0 + 1.15, 0.03, 0.075, '#b9b4a8');
+        }
+        if (gate) {
+          out.box('metal', f, m - 1.5, m + 1.5, 0.02, 3.3, 0.0, 0.05, metal, 0.9);
+          for (let q = 0; q < 15; q++) out.box('metal', f, m - 1.5, m + 1.5, 0.1 + q * 0.21, 0.13 + q * 0.21, 0.05, 0.07, metal, 0.7);
+          out.box('flat', f, m - 1.65, m + 1.65, 3.3, 3.62, 0, 0.28, '#6e7478');
+          out.box('metal', f, m - 2, m + 2, 3.72, 3.78, 0, Math.min(2.2, Math.max(0.5, h.dist)), '#7f8f98');
+        } else if (R(62 + k) < 0.35) {
+          out.drum('metal', f.x + f.ex * m + f.nx * 0.25, h.h - 0.9, f.z + f.ez * m + f.nz * 0.25, 0.16, 0.16, 1.9, 8, '#9aa0a3');
+        }
+      }
+    }
     if (h.kind === 5 || f.len < 2.4) continue;
     const bays = Math.max(1, Math.round(f.len / 3));
     const bay = f.len / bays;
@@ -373,9 +436,9 @@ function dress(out: Out, h: Building) {
     // The pattern runs from the far end of the wall towards its start.
     const at = (k: number) => OPENINGS[layer][(start + bays - 1 - k) % 4];
     const balconies = R(5) < 0.72;
-    const balcony = (fl: number, k: number) => balconies && (front || layer !== 3) && h.dist > 0.6 && h.kind !== 4 && bay > 1.9 && fl >= 1 && fl < h.floors && !!at(k)?.[2];
+    const balcony = (fl: number, k: number) => balconies && (front || layer !== 3) && h.dist > 0.6 && h.kind !== 4 && bay > 1.9 && fl >= (front && shop ? 2 : 1) && fl < h.floors && !!at(k)?.[2];
     const railC = RAILS[Math.floor(R(6) * RAILS.length)];
-    const street = h.kind !== 4 && (front || layer !== 3 || R(20 + i) < 0.5);
+    const street = h.kind !== 4 && (front || h.sees?.[i] || layer !== 3 || R(20 + i) < 0.5);
     if (street) {
       for (let k = 0; k < bays; k++) {
         const s = (k + 0.5) * bay;
@@ -438,6 +501,7 @@ function dress(out: Out, h: Building) {
         const m = ((k + 0.5) * f.len) / boards;
         const row = Math.floor(hash(h.seed * 77, k) * shops);
         out.box('flat', f, m - w / 2 - 0.05, m + w / 2 + 0.05, high + 0.02, high + 0.88, 0.0, 0.17, '#2a2c30');
+        fronts.push(f.x + f.ex * m, f.z + f.ez * m, Math.atan2(f.nx, f.nz), Math.min(w, 4.6), row, h.dist);
         out.panel('signs', f, m - w / 2, m + w / 2, high + 0.07, high + 0.83, 0.185, '#ffffff', 0, 1 - (row + 1) / shops, 1, 1 - row / shops);
       }
     }
@@ -496,7 +560,8 @@ function makeDetail(t: Tile) {
   const out = new Out();
   const x0 = t.tx * T;
   const z0 = t.tz * T;
-  for (const h of t.buildings) dress(out, h);
+  const fronts: number[] = [];
+  for (const h of t.buildings) dress(out, h, fronts);
   // Painted kerbstones. The road is on the left of each line.
   for (const k of t.kerbs) {
     const b = out.get('kerb');
@@ -736,7 +801,7 @@ function makeDetail(t: Tile) {
   for (const h of t.buildings) {
     if (h.kind === 6 || h.kind === 1 || h.kind === 5 || h.front >= h.pts.length / 2 || h.dist < 1.5 || h.dist > 16 || hash(h.seed * 71, 3) < 0.12) continue;
     const f = wall(h, h.front);
-    if (f.len < 4) continue;
+    if (f.len < 4 || isShop(h, f)) continue;
     const d = Math.min(h.dist - 0.45, 5.5);
     const tall = 1.25 + hash(h.seed * 19, 1) * 0.6;
     const color = hash(h.seed * 19, 2) < 0.6 ? h.color : '#B4AEA2';
@@ -786,7 +851,7 @@ function makeDetail(t: Tile) {
       out.box('flat', { x, z, ex: f.nx, ez: f.nz, nx: -f.ex, nz: -f.ez, len: d }, 0, d - 0.1, -0.05, tall - 0.02, -0.08, 0.08, color, 0.9);
     }
   }
-  return { meshes: out.meshes(), trees: new Float32Array(trees), lamps: new Float32Array(lamps), walls: new Float32Array(walls), props: new Float32Array(props) };
+  return { meshes: out.meshes(), trees: new Float32Array(trees), lamps: new Float32Array(lamps), walls: new Float32Array(walls), props: new Float32Array(props), fronts: new Float32Array(fronts) };
 }
 
 const send = (r: Reply, meshes: Mesh[] = [], more: ArrayBufferLike[] = []) =>
@@ -799,6 +864,17 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     base = r.base;
     shops = r.shops;
     streets = new Streets(await inflate(`${base}map/streets.bin`));
+    try {
+      for (const [x, z, , , row] of (await (await fetch(`${base}map/signs.json`)).json()) as number[][]) {
+        if (row !== 0) continue;
+        const k = `${Math.floor(x / T)},${Math.floor(z / T)}`;
+        const l = trade.get(k);
+        if (l) l.push(x, z);
+        else trade.set(k, [x, z]);
+      }
+    } catch {
+      // Names are a nicety; the city stands without them.
+    }
     send({ type: 'ready' });
   } else if (r.type === 'pack') {
     try {
@@ -829,7 +905,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     send({ type: 'packDone', pack: r.id });
   } else if (r.type === 'detail') {
     const t = cache.get(r.key);
-    const d = t ? makeDetail(t) : { meshes: [], trees: new Float32Array(), lamps: new Float32Array(), walls: new Float32Array(), props: new Float32Array() };
-    send({ type: 'detail', key: r.key, ...d }, d.meshes, [d.trees.buffer, d.lamps.buffer, d.walls.buffer, d.props.buffer]);
+    const d = t ? makeDetail(t) : { meshes: [], trees: new Float32Array(), lamps: new Float32Array(), walls: new Float32Array(), props: new Float32Array(), fronts: new Float32Array() };
+    send({ type: 'detail', key: r.key, ...d }, d.meshes, [d.trees.buffer, d.lamps.buffer, d.walls.buffer, d.props.buffer, d.fronts.buffer]);
   } else for (const k of r.keys) cache.delete(k);
 };

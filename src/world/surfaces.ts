@@ -65,6 +65,8 @@ export interface SurfaceOptions {
   styles?: THREE.DataArrayTexture;
   /** 0..1: how much of the satellite's ground colour shows. */
   earth?: number;
+  /** Open ground between houses: patches of cement and pavers, as many as the vertex alpha says the place is built up. */
+  yards?: boolean;
 }
 
 const NOISE = /* glsl */ `
@@ -77,7 +79,7 @@ const NOISE = /* glsl */ `
 
 /** Lays a scanned surface over a material whose geometry is in world space. */
 export function surfaced<T extends THREE.MeshStandardMaterial>(mat: T, s: Surfaces, name: SurfaceName, o: SurfaceOptions): T {
-  const { tile, grain = 0.8, bump = 1, grime = 0, breakup = false, slabs = 0, styles, earth = 0 } = o;
+  const { tile, grain = 0.8, bump = 1, grime = 0, breakup = false, slabs = 0, styles, earth = 0, yards = false } = o;
   const masked = !!styles;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.sColor = { value: s.color[name] };
@@ -142,6 +144,32 @@ export function surfaced<T extends THREE.MeshStandardMaterial>(mat: T, s: Surfac
              }`
           : ''}
         diffuseColor.rgb *= mix(vec3(1.0), sC, ${f(grain)} * mix(0.15, 1.0, sMask));
+        ${yards
+          ? `{
+               #ifdef USE_COLOR_ALPHA
+                 float lived = vColor.a;
+               #else
+                 float lived = 0.0;
+               #endif
+               float patchy = sNoise(sM * 0.115 + 4.0) * 0.72 + sNoise(sM * 0.55) * 0.28;
+               float laid = smoothstep(0.0, 0.05, patchy - mix(1.0, 0.36, lived));
+               vec2 sq = sM / 1.5;
+               vec2 pour = floor(sq);
+               vec2 e = min(fract(sq), 1.0 - fract(sq));
+               float wide = max(length(dFdx(sq)), length(dFdy(sq)));
+               float gapLine = (1.0 - smoothstep(0.004, 0.012 + wide, min(e.x, e.y))) * min(1.0, 0.02 / (wide + 0.001));
+               float tone = 0.86 + 0.2 * sHash(pour) + 0.16 * (sNoise(sM * 1.7) - 0.5);
+               vec3 cement = mix(vec3(0.345, 0.325, 0.285), vec3(0.31, 0.245, 0.195), step(0.82, sHash(floor(sM * 0.07)))) * tone * (1.0 - 0.5 * gapLine);
+               float stain = smoothstep(0.55, 0.8, sNoise(sM * 0.4 + 20.0));
+               cement *= 1.0 - 0.28 * stain;
+               // The vertex colour is multiplied in afterwards.
+               diffuseColor.rgb = mix(diffuseColor.rgb * 1.45, cement * mix(vec3(1.0), sC, 0.25) / max(vColor.rgb, vec3(0.05)), laid);
+               sR.xy = mix(sR.xy, vec2(0.5), laid * 0.8);
+               // Weeds along the edge of the cement.
+               float green = smoothstep(0.45, 0.9, sNoise(sM * 5.0 + 40.0) * 0.55 + sNoise(sM * 0.8 + 9.0) * 0.6) * (1.0 - laid) * smoothstep(0.42, 0.75, sNoise(sM * 0.13 + 60.0));
+               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.17, 0.07) * (0.6 + sC * 0.5), green * 0.6);
+             }`
+          : ''}
         ${slabs
           ? `vec2 sF = fract(sM / ${f(slabs)});
              vec2 sE = min(sF, 1.0 - sF) * ${f(slabs)};

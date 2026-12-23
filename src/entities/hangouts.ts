@@ -5,6 +5,7 @@ import type { Colliders, Solid } from '../world/colliders';
 import { terrain } from '../world/terrain';
 import { Ground } from '../world/tiles';
 import { PROP } from '../world/streetlife';
+import { reach, swing } from './ik';
 import type { Human, HumanLibrary, HumanLook, ModelId, Mood } from './humans';
 
 /** One person's place in a scene: position beside its anchor (which faces +Z), facing, and what they do there. */
@@ -13,13 +14,14 @@ interface Part {
   z: number;
   /** Degrees, 0 = same way as the anchor. */
   face: number;
-  moods: Mood[];
+  moods: Array<Mood | 'Pray'>;
   cast?: ModelId[];
   /** Raised by this much, for seats that are not chair height. */
   y?: number;
 }
 
 const SELLERS: ModelId[] = ['m-lungi', 'm-veshti', 'm-cap', 'm-shirt'];
+const KEEPERS: ModelId[] = ['m-shirt', 'm-checks', 'm-lungi', 'm-polo', 'w-saree', 'm-kurta', 'm-veshti', 'w-saree2'];
 const TALK: Mood[] = ['Talk', 'Talk2'];
 const HEAR: Mood[] = ['Listen', 'Idle', 'Listen'];
 
@@ -41,12 +43,28 @@ const SCENES: Record<string, Part[][]> = {
     [{ x: -0.35, z: 0, face: 8, moods: ['Look', 'Idle'] }, { x: 0.35, z: 0, face: -8, moods: ['Talk2', 'Listen'] }],
     [{ x: 0, z: 0.7, face: 180, moods: ['Squat'] }, { x: 0.6, z: -0.25, face: -60, moods: ['Squat'] }, { x: -0.6, z: -0.3, face: 60, moods: TALK }],
   ],
+  // The keeper behind the counter, buyers before it.
+  counter: [
+    [{ x: 0.35, z: 0.47, face: 0, moods: ['Talk2', 'Idle'], cast: KEEPERS }, { x: 0.1, z: 1.62, face: 180, moods: TALK }, { x: -0.6, z: 1.7, face: 165, moods: ['Look', 'Idle'] }],
+    [{ x: 0.2, z: 0.47, face: -10, moods: ['Idle', 'Look'], cast: KEEPERS }, { x: -0.15, z: 1.65, face: 175, moods: ['Listen', 'Text'] }],
+    [{ x: -0.2, z: 0.47, face: 15, moods: ['Text', 'Look', 'Call'], cast: KEEPERS }],
+  ],
+  till: [[{ x: 0.25, z: 0.47, face: 0, moods: ['Idle', 'Text', 'Look'], cast: KEEPERS }]],
+  door: [[{ x: 1.0, z: 0.95, face: 10, moods: ['Idle', 'Look'], cast: ['m-office', 'm-shirt', 'm-cap'] }, { x: -0.6, z: 1.5, face: 120, moods: ['Text', 'Call'] }], [{ x: -0.7, z: 1.5, face: -60, moods: TALK }, { x: 0.05, z: 1.75, face: 110, moods: HEAR }]],
+  repair: [[{ x: 0.5, z: 1.45, face: 200, moods: ['Squat'], cast: SELLERS }, { x: -0.3, z: 1.6, face: 90, moods: ['Look', 'Talk'] }]],
+  sewing: [[{ x: -0.35, z: 0.5, face: 0, moods: ['Sit'], cast: KEEPERS, y: -0.02 }, { x: 0.7, z: 1.6, face: 190, moods: TALK, cast: ['w-saree', 'w-saree2', 'w-kurti', 'w-kurti2'] }]],
+  pump: [[{ x: -2.6, z: 1.3, face: 90, moods: ['Idle', 'Look'], cast: ['m-cap', 'm-shirt'] }, { x: 2.7, z: -1.2, face: -90, moods: ['Idle', 'Text'], cast: ['m-cap', 'm-shirt'] }]],
+  // At the temple, the church, the mosque.
+  worship: [
+    [{ x: -0.7, z: 1.6, face: 180, moods: ['Pray', 'Idle'], cast: ['w-saree', 'w-saree2', 'm-veshti', 'w-kurti'] }, { x: 0.5, z: 1.9, face: 178, moods: ['Pray', 'Idle'] }, { x: 1.7, z: 1.5, face: -90, moods: ['Squat'], cast: ['w-saree', 'w-saree2', 'm-lungi'] }],
+    [{ x: 0.2, z: 1.7, face: 180, moods: ['Pray', 'Idle'] }, { x: -1.1, z: 2.3, face: 60, moods: TALK }, { x: -0.4, z: 2.6, face: 220, moods: HEAR }],
+  ],
   chat: [[{ x: 0, z: 0.5, face: 180, moods: TALK }, { x: 0.1, z: -0.45, face: 0, moods: HEAR }], [{ x: 0.5, z: 0.3, face: 230, moods: ['Laugh', 'Talk'] }, { x: -0.5, z: 0.35, face: 125, moods: HEAR }, { x: 0, z: -0.5, face: 5, moods: TALK }]],
 };
 const OF_PROP: Record<number, string> = { [PROP.tea]: 'tea', [PROP.coconut]: 'coconut', [PROP.istri]: 'istri', [PROP.fruit]: 'fruit', [PROP.bench]: 'bench', [PROP.pillar]: 'chat' };
 
 /** Scenes with furniture of their own: whoever is close to it may stand against it. */
-const OWN = new Set(['tea', 'coconut', 'istri', 'fruit', 'bench']);
+const OWN = new Set(['tea', 'coconut', 'istri', 'fruit', 'bench', 'counter', 'till', 'door', 'repair', 'sewing', 'worship', 'pump']);
 const FAR = 95;
 const GUESTS: ModelId[] = ['m-office', 'm-shirt', 'm-tee', 'm-checks', 'm-cap', 'm-kurta', 'm-polo', 'm-veshti', 'm-lungi', 'm-black', 'w-saree', 'w-saree2', 'w-kurti', 'w-kurti2', 'w-hijab', 'w-abaya', 'w-tee', 'w-shirt'];
 
@@ -78,11 +96,15 @@ export class Hangouts {
   private actors: Actor[] = [];
   private busy = new Set<string>();
   private at = new THREE.Vector2(Infinity, Infinity);
+  /** 0..1: how much of the town is about. */
+  share = 1;
   private wait = 0;
+  private eye = new THREE.Vector3();
+  private round = 0;
   private frame = 0;
   private rng: Rng;
 
-  constructor(lib: HumanLibrary, seed: number, crowd: number, private colliders: Colliders, private stands: (x: number, z: number, reach: number) => Iterable<{ x: number; z: number; kind: number; turn: number }>, private ground: (x: number, z: number) => Ground, private stops: BusStops, looks: (rng: Rng, model: ModelId) => HumanLook) {
+  constructor(lib: HumanLibrary, seed: number, crowd: number, private colliders: Colliders, private stands: (x: number, z: number, reach: number) => Iterable<{ x: number; z: number; kind: number; turn: number }>, private ground: (x: number, z: number) => Ground, private stops: BusStops, private more: (x: number, z: number, reach: number) => Iterable<{ id: string; x: number; z: number; turn: number; kind: string }>, looks: (rng: Rng, model: ModelId) => HumanLook) {
     const rng = (this.rng = new Rng(seed));
     this.group.name = 'hangouts';
     const models = GUESTS.filter((m) => lib.has(m));
@@ -116,6 +138,7 @@ export class Hangouts {
       const d = Math.hypot(s.x - x, s.z - z);
       if (d < FAR) out.push({ id: `stop${s.id}`, kind: 'stop', x: s.x, z: s.z, turn: s.heading + Math.PI / 2, d });
     }
+    for (const s of this.more(x, z, FAR)) out.push({ ...s, d: Math.hypot(s.x - x, s.z - z) - 6 });
     // The beach: little groups all over the sand, thicker towards the water.
     const G = 13;
     for (let i = Math.floor((x - FAR) / G); i < (x + FAR) / G; i++) for (let j = Math.floor((z - FAR) / G); j < (z + FAR) / G; j++) {
@@ -129,7 +152,13 @@ export class Hangouts {
 
   /** Fills nearby scenes with people nobody can currently see being moved. */
   private cast(x: number, z: number, first: boolean) {
+    // Shutters down: whoever minded the shop has gone home.
+    const open = new Set(Array.from(this.more(x, z, FAR + 30), (s) => s.id));
     for (const a of this.actors) {
+      if (a.scene?.startsWith('shop') && !open.has(a.scene) && a.human.root.position.distanceTo(this.eye) > 12) {
+        this.busy.delete(a.scene);
+        this.release(a);
+      }
       if (a.scene && Math.hypot(a.home.x - x, a.home.y - z) > FAR + 12) {
         this.busy.delete(a.scene);
         this.release(a);
@@ -141,7 +170,7 @@ export class Hangouts {
       [idle[i], idle[j]] = [idle[j], idle[i]];
     }
     for (const s of this.spots(x, z)) {
-      if (!idle.length) break;
+      if (idle.length <= this.actors.length * (1 - Math.max(0.12, this.share))) break;
       if (this.busy.has(s.id) || (!first && s.d < 32)) continue;
       const u = Math.abs(Math.sin(s.x * 12.9 + s.z * 78.2) * 43758.5) % 1;
       const scenes = SCENES[s.kind];
@@ -161,7 +190,8 @@ export class Hangouts {
         a.scene = s.id;
         a.home.set(px, pz);
         a.face = s.turn + THREE.MathUtils.degToRad(p.face);
-        a.human.mood = mood;
+        a.human.mood = mood === 'Pray' ? 'Idle' : mood;
+        a.human.pose = mood === 'Pray' ? pray : undefined;
         a.human.speaking = mood === 'Talk' || mood === 'Talk2' || mood === 'Call' ? 1 : 0;
         a.human.root.position.set(px, terrain.height(px, pz) + (p.y ?? 0), pz);
         a.human.root.rotation.set(0, a.face, 0);
@@ -192,7 +222,10 @@ export class Hangouts {
 
   update(dt: number, camera: THREE.Camera, at: { x: number; z: number }) {
     this.frame++;
-    if ((this.wait -= dt) < 0 && Math.hypot(at.x - this.at.x, at.z - this.at.y) > 14) {
+    this.eye.copy(camera.position);
+    this.round += dt;
+    if ((this.wait -= dt) < 0 && (Math.hypot(at.x - this.at.x, at.z - this.at.y) > 14 || this.round > 6)) {
+      this.round = 0;
       this.wait = 0.7;
       this.at.set(at.x, at.z);
       this.cast(at.x, at.z, false);
@@ -212,6 +245,29 @@ export class Hangouts {
   get count() {
     return this.actors.filter((a) => a.scene).length;
   }
+}
+
+const X = new THREE.Vector3();
+const Y = new THREE.Vector3();
+const Z = new THREE.Vector3();
+const to = new THREE.Vector3();
+const pole = new THREE.Vector3();
+/** Palms together before the chest, head a little bowed. */
+function pray(h: Human) {
+  h.root.updateWorldMatrix(true, true);
+  h.root.matrixWorld.extractBasis(X, Y, Z);
+  const chest = h.bone('spine_03').getWorldPosition(new THREE.Vector3());
+  for (const side of ['l', 'r'] as const) {
+    const out = side === 'l' ? 1 : -1;
+    to.copy(chest).addScaledVector(Z, 0.25).addScaledVector(Y, 0.0).addScaledVector(X, out * 0.03);
+    pole.copy(Y).multiplyScalar(-1).addScaledVector(X, out * 0.9);
+    const hand = h.bone(`hand_${side}`);
+    reach(h.bone(`upperarm_${side}`), h.bone(`lowerarm_${side}`), hand, to, pole);
+    // Fingers up.
+    const tip = h.bone(`middle_01_${side}` as Parameters<Human['bone']>[0]).getWorldPosition(new THREE.Vector3()).sub(hand.getWorldPosition(to)).normalize();
+    swing(hand, new THREE.Quaternion().setFromUnitVectors(tip, pole.copy(Y).addScaledVector(Z, 0.25).normalize()));
+  }
+  swing(h.bone('head'), new THREE.Quaternion().setFromAxisAngle(X, 0.22));
 }
 
 /** Puts a small object into the right hand, against the palm. */

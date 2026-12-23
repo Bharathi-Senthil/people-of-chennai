@@ -19,7 +19,7 @@ const BRICK = '#A8503A';
 const STONE = '#D9C7A2';
 
 /** Adds geometry in a landmark's own frame: +z towards its front, x across, y up. */
-class Site {
+export class Site {
   readonly m = new THREE.Matrix4();
   /** Width across the front and depth. */
   readonly w: number;
@@ -36,7 +36,7 @@ class Site {
     this.rng = new Rng(Math.round(Math.abs(mark.x * 7 + mark.z)));
   }
 
-  add(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, key: MatKey = 'flat', m?: THREE.Matrix4, shade?: [number, number]) {
+  add(g: THREE.BufferGeometry, color: THREE.ColorRepresentation | null, key: MatKey = 'flat', m?: THREE.Matrix4, shade?: [number, number]) {
     this.b.add(g, color, key, m ? this.m.clone().multiply(m) : this.m, shade);
     return this;
   }
@@ -138,7 +138,7 @@ class Site {
 }
 
 /** Point of an arch outline: round, or pointed for Gothic. Panel 1 wide, 1 + rise tall, feet at y = 0. */
-function archShape(w: number, h: number, pointed: boolean, cusps = false) {
+export function archShape(w: number, h: number, pointed: boolean, cusps = false) {
   const s = new THREE.Shape();
   const r = w / 2;
   s.moveTo(-r, 0);
@@ -231,7 +231,7 @@ function civic(s: Site, o: Civic, shape = s.mark.shape!) {
 }
 
 /** Red-and-white temple stripes along a compound wall, in the site's frame. */
-function stripes(s: Site, x1: number, z1: number, x2: number, z2: number, h: number, t = 0.7) {
+export function stripes(s: Site, x1: number, z1: number, x2: number, z2: number, h: number, t = 0.7) {
   const len = Math.hypot(x2 - x1, z2 - z1);
   const alongX = Math.abs(x2 - x1) > Math.abs(z2 - z1);
   const [w, d] = alongX ? [len + t, t] : [t, len - t];
@@ -278,7 +278,7 @@ export async function loadStatues() {
   statues = Object.values((await (await fetch(`${import.meta.env.BASE_URL}models/statues.json`)).json()) as Record<string, Statue>);
 }
 
-function deity(which: number, h: number, colors: [string, string, string], shade: number, mirrored = false) {
+export function deity(which: number, h: number, colors: [string, string, string], shade: number, mirrored = false) {
   const s = statues[which % statues.length];
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(s.p, 3));
@@ -310,7 +310,7 @@ const AGED = ['#a8523c', '#3f7a70', '#c39a4a', '#b9794f', '#6f8f63', '#93362f', 
  * A gopuram about 24.5 m tall at scale 1, its long side along local x and its gate along z: granite base with niches,
  * seven painted storeys crowded with figures, barrel-vault crown with golden finials.
  */
-function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
+export function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
   const { rng } = s;
   const place = s.m.clone().multiply(new THREE.Matrix4().makeTranslation(x, 0, z)).multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2 + turn)).multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
   const b = {
@@ -457,7 +457,7 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
 }
 
 /** Tower over a shrine: stepped square storeys and a rounded cap. */
-function vimana(s: Site, x: number, z: number, size: number, tiers: number, cap = '#d9a02e') {
+export function vimana(s: Site, x: number, z: number, size: number, tiers: number, cap = '#d9a02e') {
   s.box(size, 4, size, x, 0, z, GRANITE, 'concrete').solid(size, size, x, z, 10);
   let y = 4;
   for (let i = 0; i < tiers; i++) {
@@ -500,7 +500,7 @@ interface Church {
   nave?: number;
 }
 
-function church(s: Site, o: Church) {
+export function church(s: Site, o: Church) {
   const wall = o.wall ?? WHITE;
   const w = s.w * 0.62;
   const d = s.d;
@@ -542,7 +542,7 @@ function church(s: Site, o: Church) {
   }
   // West front: rose window, door, portico.
   const f = d / 2 - (o.portico ? 5 : 0.4);
-  s.add(new THREE.ShapeGeometry(archShape(2.8, 5, true), 1).translate(0, 0.2, f + 0.12), '#4a2f1f', 'window');
+  s.add(new THREE.ShapeGeometry(archShape(2.8, o.portico ? 5 : Math.min(5, o.tower * 0.36 - 2.3), true), 1).translate(0, 0.2, f + 0.12), '#4a2f1f', 'window');
   if (o.portico) {
     s.box(w * 0.95, 0.6, 7, 0, 0, d / 2 - 2.6, trim, 'concrete').box(w, 1, 6.4, 0, 7.6, d / 2 - 2.6, trim).gable(w + 0.4, 2.8, 6.6, 0, 8.6, d / 2 - 2.6, trim, 'flat');
     for (let i = 0; i < 6; i++) s.add(cylAt(0.48, 0.55, 7, -w * 0.42 + (i * w * 0.84) / 5, 0.6, d / 2 - 0.2, 16), trim, 'smooth');

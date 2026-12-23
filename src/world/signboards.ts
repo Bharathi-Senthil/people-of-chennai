@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mapUrl } from './geo';
 
-/** x, z, bearing it faces, width, row up the wall, what it is, name. */
-type Entry = [number, number, number, number, number, string, string];
+/** x, z, bearing it faces, width, row up the wall, what it is, name, open ground in front. */
+type Entry = [number, number, number, number, number, string, string, number];
 
 const COLS = 2;
 const ROWS = 32;
@@ -74,7 +74,7 @@ export class Signboards {
     }
     this.mesh.name = 'signboards';
     renderer.initTexture(this.atlas);
-    void fetch(mapUrl('signs.json')).then((r) => r.json()).then((list: Entry[]) => {
+    this.loaded = fetch(mapUrl('signs.json')).then((r) => r.json()).then((list: Entry[]) => {
       for (const e of list) {
         const k = `${Math.floor(e[0] / CELL)},${Math.floor(e[1] / CELL)}`;
         const l = this.grid.get(k);
@@ -110,6 +110,16 @@ export class Signboards {
     const y = 3.47 + row * 3.1;
     this.mesh.setMatrixAt(slot, m.setPosition(x + Math.sin(turn) * 0.27, y, z + Math.cos(turn) * 0.27));
     this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Done when the list is here. */
+  readonly loaded: Promise<void>;
+
+  /** Every named place round a point. */
+  *near(x: number, z: number, reach: number) {
+    for (let i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++) for (let j = Math.floor((z - reach) / CELL); j <= Math.floor((z + reach) / CELL); j++) {
+      for (const e of this.grid.get(`${i},${j}`) ?? []) if (Math.hypot(e[0] - x, e[1] - z) < reach) yield { x: e[0], z: e[1], turn: e[2], w: e[3], row: e[4], what: e[5], name: e[6], room: e[7] ?? 2 };
+    }
   }
 
   update(x: number, z: number) {

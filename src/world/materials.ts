@@ -913,7 +913,30 @@ function litGlass(mat: THREE.MeshStandardMaterial) {
           float on = step(1.0 - uLit * mix(0.35, 1.0, floorOn), gHash(pane * 0.73 + 4.1));
           float inside = step(0.17, fract(vMapUv.y));
           totalEmissiveRadiance += on * inside * mix(vec3(0.62, 0.78, 0.95), vec3(1.0, 0.82, 0.55), step(0.72, gHash(pane + 9.0))) * (0.35 + 0.65 * gHash(pane + 3.0)) * (0.5 + 0.5 * fract(vMapUv.y)) * min(1.0, uLit * 4.0);
-        }`);
+        }`)
+      // No two panes hang quite true, so the sky breaks up in them and the sun flashes in one after another.
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          vec2 pane = floor(vec2(vMapUv.x * 4.0, vMapUv.y));
+          vec3 lean = vec3(gHash(pane + 2.3), gHash(pane + 7.7), gHash(pane + 5.1)) - 0.5;
+          vec2 q = fract(vec2(vMapUv.x * 4.0, vMapUv.y)) - 0.5;
+          lean.y += q.y * 0.35; // and each is drawn in slightly by its seal
+          normal = normalize(normal + (viewMatrix * vec4(lean, 0.0)).xyz * 0.022);
+        }`)
+      // Low down it is the town across the road that shows in the glass, not the sky.
+      .replace('#include <opaque_fragment>', `{
+          vec3 V = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
+          vec3 R = reflect(-V, inverseTransformDirection(normal, viewMatrix));
+          float az = atan(R.x, R.z) * 9.0;
+          float block = floor(az);
+          float roofs = 0.05 + 0.15 * gHash(vec2(block, 3.0)) + 0.05 * step(0.7, gHash(vec2(floor(az * 3.0), 8.0)));
+          float town = 1.0 - smoothstep(roofs - 0.012, roofs + 0.012, R.y);
+          vec2 w = vec2(az * 7.0, R.y * 70.0);
+          float holes = step(0.3, fract(w.x)) * step(0.4, fract(w.y)) * 0.35;
+          vec3 wall = mix(vec3(0.62, 0.55, 0.46), vec3(0.42, 0.42, 0.40), gHash(vec2(block, 1.0))) * (1.0 - holes);
+          outgoingLight = mix(outgoingLight, totalEmissiveRadiance + (outgoingLight - totalEmissiveRadiance) * wall, town * 0.8);
+        }
+        #include <opaque_fragment>`);
   };
   return mat;
 }
@@ -961,7 +984,7 @@ export function createMaterials(surfaces: Surfaces): Materials {
     clear: std({ vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.04, metalness: 0.1, envMapIntensity: 1.6, side: THREE.DoubleSide }),
     tint: std({ vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false, roughness: 0.04, metalness: 0.3, envMapIntensity: 1.4 }),
     decals: std({ vertexColors: true, roughness: 0.5, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    ground: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'sand', { tile: 3.4, bump: 1.1, breakup: true, earth: 0.85 }),
+    ground: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'sand', { tile: 3.4, bump: 1.1, breakup: true, earth: 0.85, yards: true }),
     statue: std({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide, envMapIntensity: 0.8 }),
     canopy: std({ vertexColors: true, roughness: 0.95, flatShading: true, envMapIntensity: 0.7 }),
     canal: std({ vertexColors: true, roughness: 0.08, metalness: 0.1, envMapIntensity: 1.1 }),

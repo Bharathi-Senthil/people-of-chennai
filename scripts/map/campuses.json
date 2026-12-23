@@ -11,6 +11,7 @@
   {"id": "siruseri", "name": "SIPCOT IT Park", "area": "Siruseri", "at": [12.82579, 80.21797], "floors": 7},
   {"id": "tcs", "name": "TCS Siruseri", "area": "Siruseri", "at": [12.82955, 80.21769], "floors": 8},
   {"id": "olympia", "name": "Olympia Tech Park", "area": "Guindy", "at": [13.01489, 80.20357], "building": true, "floors": 11},
+  {"id": "ekkatuthangal", "name": "Ekkatuthangal", "area": "100 Feet Road", "at": [13.0197, 80.2062], "size": 12},
   {"id": "dlf", "name": "DLF Cybercity", "area": "Porur", "at": [13.022, 80.17513], "floors": 11},
   {"id": "porur", "name": "Porur Junction", "area": "Porur", "at": [13.0358, 80.1565], "size": 12},
   {"id": "commerzone", "name": "Commerzone", "area": "Porur", "at": [13.03037, 80.16936], "floors": 11},

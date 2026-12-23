@@ -16,6 +16,9 @@
   on lines marked `open`; `build-map.py` decides that from the map, plus `YELLOW_END`. Update it as Phase 2 opens.
 - Famous buildings: outlines in `scripts/map/sites.json`, models in `world/towers.ts` (look at photos of the real thing; build from its exact outline).
   Real shop names: `signs.json` + `signboards.ts`. Bus stops: `busstops.json` + `busstops.ts`; buses call at them (`Traffic.call`, `summon`).
+- Areas are done one at a time, from evidence: `docs/areas/` (method at the foot of `ekkatuthangal.md`), `scripts/map/places.py`. Never show a brand somewhere the data doesn't put it.
+  `world/shopfronts.ts` = open shops (trade in `trades.ts`: opening hours, goods, keeper scenes in `hangouts.ts`), `world/worship.ts` = temples, churches, mosques, petrol stations.
+- Two-wheelers are Blender models from `scripts/vehicles/build_bikes.py` (measured from photos), packed by `pack.mjs`, loaded by `entities/bikes.ts`.
 - Above the ground one stands on `floors` (`world/floors.ts`); `Colliders.resolve` takes the height of the feet. `App.aboard` = passenger on a bus or
   train, `App.flight` = sky view, `Lift` = people on the back seat.
 - `Traffic.update` runs after the player has moved, or vehicles lag a frame behind their riders. Things worn on the head are fitted in the rest pose.

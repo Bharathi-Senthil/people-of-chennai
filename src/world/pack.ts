@@ -14,6 +14,8 @@ export interface Building {
   /** Roof as seen from space, 0..255. */
   roof: [number, number, number];
   seed: number;
+  /** Walls one sees from a street. */
+  sees?: boolean[];
 }
 
 export interface Tile {

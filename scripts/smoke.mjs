@@ -169,6 +169,17 @@ try {
   await sleep(500);
   await page.screenshot({ path: join(out, '03-sholinganallur.png') });
 
+  // Ekkatuthangal: real shops with their shutters up by day and down at night, temples and churches on their plots.
+  await page.keyboard.press('KeyM');
+  await page.locator('#map-tabs [data-tab=it]').click();
+  await page.locator('#map-places button', { hasText: 'Ekkatuthangal' }).click();
+  await page.locator('#map-pop [data-do=go]').click();
+  await page.waitForFunction(() => !window.__poc().travelling && window.__poc().area === 'Ekkatuthangal', null, { timeout: 60_000 }).catch(() => {});
+  await page.waitForFunction(() => window.__poc().open > 1 && window.__poc().worship > 1, null, { timeout: 30_000 }).catch(() => {});
+  check((await poc()).open > 1, `Ekkatuthangal: shops are open (${(await poc()).open})`);
+  check((await poc()).worship > 1, `and places of worship stand near by (${(await poc()).worship})`);
+  await page.screenshot({ path: join(out, '03-ekkatuthangal.png') });
+
   // Board a train that stands at a platform, look round, get off.
   await page.keyboard.press('KeyM');
   await page.locator('#map-tabs [data-tab=metro]').click();
