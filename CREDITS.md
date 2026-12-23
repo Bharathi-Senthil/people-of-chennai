@@ -25,3 +25,9 @@ the ODbL, separate from the code; the OpenStreetMap credit must stay visible on 
 Where the map gives no height (99 % of buildings) we read it from the satellite height map, and estimate the rest from size and street.
 
 Everything else in the city (building facades, landmarks, trees, metro, vehicles, signs, the cover picture) is made in code here.
+
+## Two-wheelers
+
+`public/models/vehicles/*.glb` are our own models, built in Blender by `scripts/vehicles/build_bikes.py`. Their proportions were measured from the
+manufacturers' published dimensions and product pictures, which are not in this repository. They carry the model's name in plain lettering only: no
+maker's logo, and no connection with or endorsement by any maker. Activa, Dio, Splendor and FZ are trademarks of their owners.

@@ -17,6 +17,7 @@ import { Hangouts } from './entities/hangouts';
 import { Pedestrians, dressed } from './entities/pedestrians';
 import { Player } from './entities/player';
 import { shades } from './entities/shades';
+import { loadBikes } from './entities/bikes';
 import { Animals } from './entities/animals';
 import { Traffic, type Vehicle } from './entities/traffic';
 import { Colliders } from './world/colliders';
@@ -248,7 +249,7 @@ export class App {
     const stages: Array<[string, (p: (f: number) => void) => void | Promise<void>]> = [
       ['Brewing the filter coffee…', async () => {
         const [geo, streets, stops] = await Promise.all([
-          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready, loadStatues(),
+          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready, loadStatues(), loadBikes(),
         ]);
         this.daylight.settle(this.scene);
         this.lights.aim(this.daylight.light);

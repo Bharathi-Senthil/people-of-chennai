@@ -9,8 +9,8 @@ import { terrain } from '../world/terrain';
 import type { HumanLibrary, HumanLook, ModelId } from './humans';
 import { Fleet, twoWheels, type Kind } from './vehicles';
 
-const TOP: Record<Kind, number> = { auto: 9, bus: 8.5, car: 12, hatch: 11.5, suv: 11.5, scooter: 10.5, scooty: 10.5, dio: 11.5, bike: 12 };
-const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, suv: 1.6, scooter: 2.2, scooty: 2.2, dio: 2.4, bike: 2.4 };
+const TOP: Record<Kind, number> = { auto: 9, bus: 8.5, car: 12, hatch: 11.5, suv: 11.5, scooter: 10.5, scooty: 10.5, dio: 11.5, bike: 12, fz: 13 };
+const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, suv: 1.6, scooter: 2.2, scooty: 2.2, dio: 2.4, bike: 2.4, fz: 2.8 };
 /** How fast one goes on each class of street, as a share of top speed. */
 const PACE = [1, 1, 1, 0.95, 0.85, 0.6, 0.6, 0.45, 0.4, 0.45, 0.3, 0.2];
 /** Vehicles live between these distances from the viewer. */
@@ -94,7 +94,7 @@ export class Traffic {
   static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION, ...MOTORISTS].map((l) => l.model);
   readonly vehicles: Vehicle[] = [];
   /** What the player can own; `mine` is the one in use, the others wait out of sight. */
-  static readonly garage: Kind[] = ['scooty', 'dio', 'bike', 'hatch', 'suv'];
+  static readonly garage: Kind[] = ['scooty', 'dio', 'bike', 'fz', 'hatch', 'suv'];
   private owned = new Map<Kind, Vehicle>();
   mine!: Vehicle;
   stops?: BusStops;
@@ -107,6 +107,7 @@ export class Traffic {
   /** Tells whether a spot beside the road is free of walls. */
   spare?: (x: number, z: number, r: number) => boolean;
   private beams: THREE.InstancedMesh;
+  private close = true;
 
   constructor(seed: number, readonly materials: Materials, lib: HumanLibrary, private signals: Signals, private streets: Streets, density = 1) {
     this.rng = new Rng(seed);
@@ -114,7 +115,7 @@ export class Traffic {
     const n = (k: number) => Math.max(1, Math.round(k * density));
     // On the move, and left at the kerb.
     const counts: Array<[Kind, number, number]> = [
-      ['auto', n(15), 0], ['scooter', n(9), n(8)], ['dio', n(5), n(5)], ['bike', n(10), n(8)], ['hatch', n(8), n(5)], ['car', n(8), n(4)], ['suv', n(4), n(3)], ['bus', n(4), 0], ['scooty', 0, 0],
+      ['auto', n(15), 0], ['scooter', n(9), n(8)], ['dio', n(5), n(5)], ['bike', n(8), n(6)], ['fz', n(4), n(4)], ['hatch', n(8), n(5)], ['car', n(8), n(4)], ['suv', n(4), n(3)], ['bus', n(4), 0], ['scooty', 0, 0],
     ];
     for (const [kind, moving, still] of counts) {
       const own = Traffic.garage.includes(kind);
@@ -644,7 +645,13 @@ export class Traffic {
     }
     const eye = camera?.position;
     const near = (v: Vehicle) => !eye || Math.hypot((v.free?.x ?? v.x) - eye.x, (v.free?.z ?? v.z) - eye.z) < 48;
-    for (const v of this.vehicles) if (near(v)) this.draw(v, camera);
+    // Full detail only for what one can walk up to.
+    const close = (v: Vehicle) => !eye || Math.hypot((v.free?.x ?? v.x) - eye.x, (v.free?.z ?? v.z) - eye.z, eye.y - 1) < 15;
+    for (const v of this.vehicles) if (near(v)) {
+      this.close = close(v);
+      this.draw(v, camera);
+    }
+    this.close = false;
     for (const f of this.fleets.values()) f.endNear();
     for (const v of this.vehicles) if (!near(v)) this.draw(v, camera);
     for (const f of this.fleets.values()) f.commit();
@@ -736,7 +743,7 @@ export class Traffic {
       this.one.setScalar(1);
       this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, f.heading, twoWheels(v.kind) ? f.roll : 0, 'YXZ')), this.one);
       this.body.compose(this.p, this.qt.setFromEuler(this.e.set(f.pitch, f.heading, f.roll, 'YXZ')), this.one);
-      this.fleet(v).add(v.index, this.base, this.body, v.spin, f.steer);
+      this.fleet(v).add(v.index, this.base, this.body, v.spin, f.steer, this.close);
       if (v.driven) this.shine(v);
       return;
     }
@@ -751,7 +758,7 @@ export class Traffic {
     this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, v.heading, twoWheels(v.kind) ? lean : 0, 'YXZ')), this.one);
     this.p.y += bounce;
     this.body.compose(this.p, this.qt.setFromEuler(this.e.set(v.pitch, v.heading, lean + Math.sin(v.spin * 0.9 + v.phase) * 0.006 * shake, 'YXZ')), this.one);
-    this.fleet(v).add(v.index, this.base, this.body, v.spin, v.steer);
+    this.fleet(v).add(v.index, this.base, this.body, v.spin, v.steer, this.close);
     this.shine(v);
   }
 

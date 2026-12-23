@@ -39,6 +39,7 @@ export const HANDLING: Record<Kind, Handling> = {
   scooty: { name: 'scooty', top: 23, reverse: 1.5, pull: 5.4, brake: 10, wheelbase: 1.26, lock: 0.55, grip: 8, roll: -0.085, squat: 0.006, distance: 4.6, height: 1.35, eye: V(0, 1.55, -0.03), out: 0.85 },
   dio: { name: 'Dio', top: 24, reverse: 1.5, pull: 5.8, brake: 10, wheelbase: 1.26, lock: 0.55, grip: 8.2, roll: -0.09, squat: 0.006, distance: 4.6, height: 1.35, eye: V(0, 1.56, -0.05), out: 0.85 },
   bike: { name: 'motorbike', top: 27, reverse: 1.2, pull: 5.9, brake: 10.5, wheelbase: 1.236, lock: 0.5, grip: 8.6, roll: -0.095, squat: 0.007, distance: 4.9, height: 1.35, eye: V(0, 1.55, -0.03), out: 0.9 },
+  fz: { name: 'Yamaha', top: 30, reverse: 1.2, pull: 6.8, brake: 11.5, wheelbase: 1.33, lock: 0.48, grip: 9.2, roll: -0.098, squat: 0.007, distance: 4.9, height: 1.35, eye: V(0, 1.55, 0.02), out: 0.9 },
   suv: { name: 'people carrier', top: 26, reverse: 6, pull: 4.6, brake: 10, wheelbase: 2.75, lock: 0.54, grip: 7.8, roll: 0.0095, squat: 0.0065, distance: 7.4, height: 1.6, eye: V(-0.37, 1.45, 0.16), out: -1.5 },
   car: { name: 'car', top: 27, reverse: 6, pull: 5.2, brake: 11, wheelbase: 2.45, lock: 0.56, grip: 8.6, roll: 0.0065, squat: 0.0055, distance: 6.6, height: 1.35, eye: V(-0.37, 1.24, -0.13), out: -1.4 },
   hatch: { name: 'hatchback', top: 24, reverse: 6, pull: 4.7, brake: 10, wheelbase: 2.45, lock: 0.58, grip: 8.2, roll: 0.0075, squat: 0.006, distance: 6.3, height: 1.4, eye: V(-0.37, 1.25, -0.17), out: -1.4 },

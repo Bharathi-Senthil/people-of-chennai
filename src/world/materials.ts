@@ -728,7 +728,8 @@ const DECAL_PX = {
   permit: [384, 896, 256, 128],
   roundel: [640, 896, 128, 128],
   activa: [768, 896, 128, 42],
-  dio: [896, 896, 128, 42],
+  dio: [896, 896, 64, 42],
+  fz: [960, 896, 64, 42],
   splendor: [768, 938, 128, 42],
   swift: [896, 938, 128, 42],
   dzire: [768, 980, 128, 42],
@@ -859,10 +860,10 @@ export function decalTexture() {
     text('CHENNAI', k.cx, k.y + 44, 54, '#141414');
     text('CITY PERMIT', k.cx, k.y + 96, 40, '#a0181b');
     // Model names in plain lettering; no maker's emblem is drawn.
-    for (const [n, t, col] of [['activa', 'ACTIVA', '#c9ccd0'], ['dio', 'DIO', '#f2f2f0'], ['splendor', 'SPLENDOR', '#e9e6da'], ['swift', 'SWIFT', '#c9ccd0'], ['dzire', 'DZIRE', '#c9ccd0'], ['innova', 'INNOVA', '#c9ccd0']] as const) {
+    for (const [n, t, col] of [['activa', 'ACTIVA', '#c9ccd0'], ['dio', 'DIO', '#e6e7e8'], ['fz', 'FZ', '#2a2c2f'], ['splendor', 'SPLENDOR', '#e9e6da'], ['swift', 'SWIFT', '#c9ccd0'], ['dzire', 'DZIRE', '#c9ccd0'], ['innova', 'INNOVA', '#c9ccd0']] as const) {
       k = box(n, null);
-      text(t, k.cx + 1, k.cy + 3, 40, 'rgba(20,22,25,0.75)', 120, 'Arial, Helvetica, sans-serif', 700);
-      text(t, k.cx, k.cy + 2, 40, col, 120, 'Arial, Helvetica, sans-serif', 700);
+      text(t, k.cx + 1, k.cy + 3, k.w < 100 ? 30 : 34, 'rgba(20,22,25,0.6)', k.w - 6, 'Arial, Helvetica, sans-serif', 700);
+      text(t, k.cx, k.cy + 2, k.w < 100 ? 30 : 34, col, k.w - 6, 'Arial, Helvetica, sans-serif', 700);
     }
     k = box('roundel', null);
     c.fillStyle = '#e8eaec';

@@ -300,7 +300,7 @@ export class CityMap {
       c.save();
       c.translate(v.x, v.z);
       c.rotate(-v.heading);
-      const w = Math.max(['scooter', 'dio', 'bike'].includes(v.kind) ? 0.8 : v.kind === 'bus' ? 2.5 : 1.7, 2.6 / k);
+      const w = Math.max(['scooter', 'dio', 'bike', 'fz'].includes(v.kind) ? 0.8 : v.kind === 'bus' ? 2.5 : 1.7, 2.6 / k);
       c.fillStyle = v.kind === 'auto' ? '#ffd02e' : v.kind === 'bus' ? '#ff6b5e' : '#c9d4e4';
       c.beginPath();
       c.roundRect(-w / 2, -v.length / 2, w, v.length, 0.5);

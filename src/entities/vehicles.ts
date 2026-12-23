@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Rng } from '../core/rng';
-import { MeshBuilder, boxAt, limb, loft } from '../world/builder';
+import { MeshBuilder, boxAt, limb } from '../world/builder';
 import { DECALS, type MatKey, type Materials } from '../world/materials';
 import { at, decal, headlamp, mirror, pad, pipe, profile, signalLamp, skin, spring, wiper } from './parts';
 import { freeze, sit, type Seat } from './seat';
 import type { HumanLibrary, HumanLook } from './humans';
-import { bike, dio } from './bikes';
+import { activa, dio, fz, splendor, type Piece } from './bikes';
 import { dzire, innova, swift } from './cars';
 
 /** Everything with an engine. All models face +Z, wheels on y = 0, left side is +X. */
-export type Kind = 'auto' | 'bus' | 'car' | 'hatch' | 'suv' | 'scooter' | 'scooty' | 'dio' | 'bike';
-export const twoWheels = (k: Kind) => k === 'scooter' || k === 'scooty' || k === 'dio' || k === 'bike';
+export type Kind = 'auto' | 'bus' | 'car' | 'hatch' | 'suv' | 'scooter' | 'scooty' | 'dio' | 'bike' | 'fz';
+export const twoWheels = (k: Kind) => k === 'scooter' || k === 'scooty' || k === 'dio' || k === 'bike' || k === 'fz';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 type P2 = [number, number];
@@ -80,6 +80,10 @@ export interface Design {
   length: number;
   colors: string[];
   seats: Seat[];
+  /** Ready-made meshes (see bikes.ts), wheels included. */
+  pieces?: Piece[];
+  /** Steering head: a point on its axis and how far the axis leans back. */
+  head?: { at: THREE.Vector3; lean: number };
 }
 
 function wheelsAt(z: number[], x: number, r: number, w: number): Wheel[] {
@@ -383,108 +387,8 @@ function bus(): Design {
   };
 }
 
-/**
- * The player's scooty: the family scooter every Indian street knows. Broad leg shield with a chrome smile and winkers set
- * in it, lamp in the handlebar cowl, flat floor, steel body flowing up to a grab rail, long seat for two. In the size of a Honda Activa (1.83 m on a 1.26 m wheelbase); the name is
- * plain lettering, the maker's emblem is left off.
- */
-function scooty(): Design {
-  const body = new MeshBuilder();
-  const tint = new MeshBuilder();
-  const black = '#1a1b1d';
-  const grey = '#3a3d41';
-  // Leg shield: a wide shell, narrow at the floor, fullest at the knees, wrapping back at the sides.
-  const wide = (y: number) => 0.16 + 0.1 * Math.sin(THREE.MathUtils.clamp((y - 0.24) / 0.68, 0, 1) * Math.PI * 0.78) - 0.06 * THREE.MathUtils.clamp((y - 0.84) / 0.1, 0, 1) ** 2;
-  const front = (y: number) => 0.44 - 0.12 * (y - 0.3) - 0.05 * Math.max(0, y - 0.72);
-  const shell = (off: number) => (u: number, v: number) => {
-    const y = 0.27 + v * 0.67;
-    const t = u * 2 - 1;
-    return V(Math.sin(t * 1.35) * (wide(y) - off), y, front(y) - off - (1 - Math.cos(t * 1.35)) * 0.17);
-  };
-  tint.add(skin(30, 18, shell(0)), '#ffffff', 'paint');
-  body.add(skin(30, 18, shell(0.022), true), grey, 'smooth');
-  // Raised centre panel running from the lamp cowl to the mudguard.
-  tint.add(skin(16, 16, (u, v) => {
-    const y = 0.36 + v * 0.54;
-    const t = u * 2 - 1;
-    return V(t * (0.05 + 0.05 * v), y, front(y) + 0.036 * (1 - t * t) * Math.sin(Math.min(1, v * 1.2 + 0.25) * Math.PI * 0.55) - Math.abs(t) * 0.004);
-  }), '#ffffff', 'paint');
-  // Chrome V with the position lamps, winkers at its ends.
-  for (const q of [-1, 1]) {
-    const y = 0.8;
-    pipe(body, [V(q * 0.012, y - 0.055, front(y) + 0.037), V(q * 0.075, y - 0.012, front(y) + 0.02), V(q * 0.168, y + 0.03, front(y) - 0.045)], 0.0075, '#eceff1', 'chrome');
-    pad(body, 0.075, 0.034, 0.018, at(q * 0.137, y - 0.005, front(y) - 0.012, 0, q * 0.62, q * 0.2), '#f5930f', 'glow', 0.008);
-    pad(body, 0.055, 0.012, 0.012, at(q * 0.07, y + 0.012, front(y) + 0.018, 0, q * 0.3, q * 0.45), '#ffffff', 'glow', 0.005);
-    // Fork legs and their links.
-    body.add(limb(V(q * 0.075, 0.22, 0.63), V(q * 0.07, 0.42, 0.5), 0.02, 0.022, 10), '#565a5f', 'metal');
-    pad(body, 0.03, 0.05, 0.14, at(q * 0.075, 0.23, 0.6), '#565a5f', 'metal', 0.012);
-  }
-  // Mudguard close over the front wheel, coloured outside and black within, running up under the leg shield.
-  const guard = (off: number) => (u: number, v: number) => {
-    const a = -0.1 + u * 2.35;
-    const t = (v * 2 - 1) * 1.5;
-    const k = 0.232 + 0.05 * Math.cos(t) - off;
-    return V(Math.sin(t) * (0.085 - off), 0.215 + Math.sin(a) * k, 0.63 + Math.cos(a) * k);
-  };
-  tint.add(skin(26, 12, guard(0), true), '#ffffff', 'paint');
-  body.add(skin(26, 12, guard(0.006)), black, 'rubber');
-  // Handlebar cowl with the lamp in it.
-  tint.add(loft([[0.165, 1.0, 0.0, 0.0], [0.17, 1.0, 0.05, 0.025], [0.2, 1.0, 0.13, 0.05], [0.27, 1.005, 0.19, 0.075], [0.34, 1.0, 0.165, 0.085], [0.41, 0.985, 0.115, 0.08], [0.445, 0.98, 0.095, 0.066]], 24, 0.8), '#ffffff', 'paint');
-  tint.add(new THREE.CylinderGeometry(0.075, 0.1, 0.1, 18).translate(0, 0.915, 0.33), '#ffffff', 'paint');
-  pad(body, 0.176, 0.106, 0.03, at(0, 0.98, 0.445, -0.1), black, 'smooth', 0.045);
-  pad(body, 0.158, 0.09, 0.014, at(0, 0.98, 0.463, -0.1), '#dfe8ec', 'chrome', 0.028);
-  for (const y of [0.958, 1.0]) pad(body, 0.125, 0.026, 0.012, at(0, y, 0.471, -0.1), '#ffffff', 'glow', 0.01);
-  pad(body, 0.166, 0.101, 0.004, at(0, 0.98, 0.479, -0.1), '#ffffff', 'clear', 0.028);
-  // Clocks, bars, grips, brake levers, mirrors.
-  pad(body, 0.17, 0.02, 0.08, at(0, 1.075, 0.245, 0.5), black, 'smooth', 0.015);
-  decal(body, 'dial', 0.07, 0.07, at(0, 1.09, 0.24, -1.05, Math.PI));
-  for (const q of [-1, 1]) {
-    body.add(limb(V(q * 0.15, 1.01, 0.25), V(q * 0.35, 1.02, 0.2), 0.012, 0.012, 10), '#2a2c2f', 'metal');
-    body.add(limb(V(q * 0.23, 1.014, 0.23), V(q * 0.35, 1.02, 0.2), 0.0185, 0.0185, 14), '#101112', 'rubber');
-    pad(body, 0.05, 0.05, 0.05, at(q * 0.2, 1.012, 0.24), black, 'smooth', 0.015);
-    pipe(body, [V(q * 0.2, 1.0, 0.275), V(q * 0.27, 0.99, 0.28), V(q * 0.35, 0.995, 0.25)], 0.0055, '#cfd2d5', 'metal');
-    mirror(body, V(q * 0.17, 1.03, 0.26), V(q * 0.29, 1.24, 0.23), 0.13, 0.08);
-  }
-  // Floor and tunnel edge.
-  pad(body, 0.31, 0.045, 0.46, at(0, 0.3, 0.17), black, 'rubber', 0.02);
-  for (let i = 0; i < 6; i++) body.add(boxAt(0.27, 0.006, 0.018, 0, 0.322, 0.02 + i * 0.06), '#2b2d30', 'rubber');
-  for (const q of [-1, 1]) tint.add(loft([[-0.12, 0.3, 0.012, 0.05], [0.0, 0.285, 0.02, 0.05], [0.3, 0.285, 0.02, 0.045], [0.42, 0.31, 0.01, 0.03]], 10, 0.7).translate(q * 0.16, 0, 0), '#ffffff', 'paint');
-  // Rear body: rises from the floor, fullest over the engine, tapering up to the tail lamp.
-  tint.add(loft([[-0.932, 0.735, 0.0, 0.0], [-0.93, 0.735, 0.03, 0.02], [-0.91, 0.73, 0.085, 0.05], [-0.8, 0.705, 0.135, 0.085], [-0.62, 0.655, 0.17, 0.13], [-0.42, 0.6, 0.19, 0.17], [-0.24, 0.555, 0.192, 0.195], [-0.1, 0.52, 0.175, 0.205], [-0.03, 0.5, 0.15, 0.19], [-0.008, 0.49, 0.11, 0.15], [0.0, 0.49, 0.0, 0.0]], 30, 0.68), '#ffffff', 'paint');
-  for (const q of [-1, 1]) {
-    // A crease along the flank and a small bright strip where a name would be.
-    pipe(body, [V(q * 0.186, 0.6, -0.1), V(q * 0.2, 0.65, -0.36), V(q * 0.165, 0.7, -0.68), V(q * 0.105, 0.735, -0.86)], 0.006, '#dfe3e6', 'chrome');
-    decal(body, 'activa', 0.2, 0.066, at(q * 0.2035, 0.585, -0.33, 0, (q * Math.PI) / 2));
-    pad(body, 0.07, 0.016, 0.06, at(q * 0.2, 0.36, -0.2), black, 'rubber', 0.007);
-    // Winkers beside the tail lamp.
-    pad(body, 0.05, 0.036, 0.02, at(q * 0.095, 0.735, -0.892, 0, -q * 0.6), '#f08a12', 'glow', 0.01);
-  }
-  pad(body, 0.13, 0.045, 0.02, at(0, 0.738, -0.922, -0.1), '#c3130f', 'glow', 0.014);
-  // Seat for two, stepped a little, with piping.
-  body.add(loft([[-0.8, 0.808, 0.06, 0.02], [-0.76, 0.812, 0.115, 0.04], [-0.56, 0.815, 0.142, 0.05], [-0.36, 0.8, 0.152, 0.052], [-0.14, 0.785, 0.145, 0.05], [0.02, 0.775, 0.105, 0.042], [0.06, 0.77, 0.05, 0.025]], 26, 0.75), '#191a1c', 'smooth');
-  // Grab rail.
-  pipe(body, [V(0.135, 0.76, -0.6), V(0.16, 0.835, -0.72), V(0.12, 0.862, -0.9), V(0, 0.866, -0.93), V(-0.12, 0.862, -0.9), V(-0.16, 0.835, -0.72), V(-0.135, 0.76, -0.6)], 0.0125, '#b9bdc1', 'metal');
-  // Engine and gear case on the left, silencer with its heat shield on the right, black mudguard, stand.
-  body.add(loft([[-0.72, 0.24, 0.03, 0.05], [-0.66, 0.24, 0.045, 0.085], [-0.45, 0.27, 0.05, 0.095], [-0.2, 0.32, 0.045, 0.085], [-0.1, 0.34, 0.02, 0.04]], 16, 0.7).translate(0.115, 0, 0), '#4a4d51', 'metal');
-  body.add(limb(V(-0.13, 0.3, -0.16), V(-0.155, 0.27, -0.34), 0.018, 0.024, 10), '#5b5e62', 'metal');
-  body.add(limb(V(-0.155, 0.26, -0.32), V(-0.165, 0.32, -0.83), 0.038, 0.046, 18), '#2a2b2e', 'metal').add(new THREE.CylinderGeometry(0.047, 0.047, 0.02, 18).rotateX(1.44).translate(-0.165, 0.321, -0.835), '#8d9195', 'metal');
-  pad(body, 0.012, 0.06, 0.3, at(-0.207, 0.3, -0.6, 0.12), '#d9dcdf', 'chrome', 0.005);
-  body.add(skin(14, 8, (u, v) => { const a = 0.35 + u * 2.3; const t = (v * 2 - 1) * 1.3; return V(Math.sin(t) * 0.066, 0.215 + Math.sin(a) * 0.262, -0.61 + Math.cos(a) * 0.262); }), black, 'rubber');
-  pad(body, 0.13, 0.2, 0.012, at(0, 0.5, -0.88, 0.24), black, 'rubber', 0.006);
-  for (const q of [-1, 1]) body.add(limb(V(q * 0.09, 0.27, -0.25), V(q * 0.12, 0.09, -0.36), 0.011, 0.011, 8), '#3a3d41', 'metal');
-  plate(body, 0.55, -0.9, false, 0.24);
-  return {
-    body, tint, length: 1.78, colors: ['#eef1f3'],
-    wheels: [{ at: V(0, 0.215, 0.63), r: 0.215, w: 0.095, steers: true }, { at: V(0, 0.215, -0.61), r: 0.215, w: 0.095 }],
-    seats: [
-      { hips: V(0, 0.925, -0.2), lean: 0.06, feet: [V(0.105, 0.415, 0.17), V(-0.105, 0.415, 0.17)], hands: [V(0.3, 1.055, 0.165), V(-0.3, 1.055, 0.165)], grip: 0.85, spread: 0.24 },
-      { hips: V(0, 0.95, -0.56), lean: 0.1, feet: [V(0.235, 0.455, -0.24), V(-0.235, 0.455, -0.24)], hands: null, spread: 0.55, look: -0.2 },
-    ],
-  };
-}
-
-const DESIGNS: Record<Kind, () => Design> = { auto, bus, car: dzire, hatch: swift, suv: innova, scooter: () => ({ ...scooty(), colors: ['#eef1f3', '#7d1f26', '#2c2f34', '#28466f', '#9a9ea3', '#5d6b52', '#b7a98d'] }), scooty, dio, bike };
-const WHEEL_STYLE: Record<Kind, 'alloy' | 'steel' | 'bus' | 'slim'> = { auto: 'steel', bus: 'bus', car: 'alloy', hatch: 'alloy', suv: 'alloy', scooter: 'steel', scooty: 'steel', dio: 'slim', bike: 'slim' };
+const DESIGNS: Record<Kind, () => Design> = { auto, bus, car: dzire, hatch: swift, suv: innova, scooter: () => { const d = activa(); return { ...d, colors: [...d.colors.slice(2), ...d.colors.slice(0, 2)] }; }, scooty: activa, dio, bike: splendor, fz };
+const WHEEL_STYLE: Record<Kind, 'alloy' | 'steel' | 'bus' | 'slim'> = { auto: 'steel', bus: 'bus', car: 'alloy', hatch: 'alloy', suv: 'alloy', scooter: 'steel', scooty: 'steel', dio: 'slim', bike: 'slim', fz: 'slim' };
 
 /** Hidden scene graph used to pose people before freezing them. Helmeted riders lose their hair under it. */
 function rider(lib: HumanLibrary, look: HumanLook, seat: Seat, helmetColor: string | null, materials: Materials) {
@@ -550,6 +454,11 @@ export class Fleet {
   private mw = new THREE.Matrix4();
   private turn = new THREE.Matrix4();
   private sc = new THREE.Vector3();
+  /** Meshes that come in a near and a far copy, by what they move with. */
+  private pieces: Array<{ im: THREE.InstancedMesh; group: Piece['group']; far: boolean }> = [];
+  private head?: Design['head'];
+  private bars = new THREE.Matrix4();
+  private part = new THREE.Matrix4();
 
   constructor(kind: Kind, count: number, materials: Materials, rng: Rng, lib: HumanLibrary, looks: HumanLook[][]) {
     const d = DESIGNS[kind]();
@@ -584,6 +493,17 @@ export class Fleet {
       im.userData.colors = own;
       this.meshes.push(im);
     }
+    this.head = d.head;
+    const own = d.pieces?.length ? Array.from({ length: count }, (_, i) => c.set(d.colors[i === count - 1 ? 0 : i % d.colors.length]).clone()) : [];
+    for (const p of d.pieces ?? []) {
+      const im = instanced(p.geometry, materials[p.key], count);
+      if (p.key === 'paint') {
+        own.forEach((o, i) => im.setColorAt(i, o));
+        im.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+        im.userData.colors = own;
+      }
+      this.pieces.push({ im, group: p.group, far: p.far });
+    }
     d.seats.forEach((seat, i) => {
       const options = looks[i];
       if (!options?.length) return;
@@ -599,6 +519,7 @@ export class Fleet {
         }
       });
     });
+    if (d.pieces) return; // brings its own wheels
     const wb = new MeshBuilder();
     wheelGeometry(wb, WHEEL_STYLE[kind]);
     for (const p of parts(wb)) this.wheelMeshes.push(instanced(p.geometry, p.material as THREE.Material, count * d.wheels.length));
@@ -608,15 +529,22 @@ export class Fleet {
   begin() {
     for (const im of this.meshes) im.count = 0;
     for (const im of this.wheelMeshes) im.count = 0;
+    for (const p of this.pieces) p.im.count = 0;
+  }
+
+  private *each() {
+    yield* this.meshes;
+    yield* this.wheelMeshes;
+    for (const p of this.pieces) yield p.im;
   }
 
   /** Everything added so far is near enough to cast shadows; add those first. */
   endNear() {
-    for (const im of [...this.meshes, ...this.wheelMeshes]) im.userData.near = im.count;
+    for (const im of this.each()) im.userData.near = im.count;
   }
 
   /** Draws vehicle `i` this frame. `body` includes suspension movement; wheels stay on the road in `base`. */
-  add(i: number, base: THREE.Matrix4, body: THREE.Matrix4, spin: number, steer = 0) {
+  add(i: number, base: THREE.Matrix4, body: THREE.Matrix4, spin: number, steer = 0, close = true) {
     for (const im of this.meshes) {
       const only = im.userData.only as Set<number> | undefined;
       if (only && (!only.has(i) || this.empty.has(i))) continue;
@@ -624,6 +552,27 @@ export class Fleet {
       im.setMatrixAt(slot, body);
       const colors = im.userData.colors as THREE.Color[] | undefined;
       if (colors) im.setColorAt(slot, colors[i]);
+    }
+    if (this.pieces.length) {
+      const h = this.head!;
+      // The bars, fork and front wheel swing about the leaning steering head.
+      this.bars.makeTranslation(h.at).multiply(this.turn.makeRotationX(-h.lean)).multiply(this.m.makeRotationY(steer)).multiply(this.turn.makeRotationX(h.lean)).multiply(this.m.makeTranslation(-h.at.x, -h.at.y, -h.at.z));
+      for (const p of this.pieces) {
+        if (p.far === close) continue;
+        const slot = p.im.count++;
+        if (p.group === 'body') this.part.copy(body);
+        else if (p.group === 'steer') this.part.multiplyMatrices(body, this.bars);
+        else {
+          const w = this.wheels[p.group === 'front' ? 0 : 1];
+          this.part.copy(base);
+          if (p.group === 'front') this.part.multiply(this.bars);
+          this.part.multiply(this.m.makeRotationX(spin / w.r).setPosition(w.at));
+        }
+        p.im.setMatrixAt(slot, this.part);
+        const colors = p.im.userData.colors as THREE.Color[] | undefined;
+        if (colors) p.im.setColorAt(slot, colors[i]);
+      }
+      return;
     }
     for (const w of this.wheels) {
       this.m.makeRotationX(spin / w.r);
@@ -635,7 +584,7 @@ export class Fleet {
   }
 
   commit() {
-    for (const im of [...this.meshes, ...this.wheelMeshes]) {
+    for (const im of this.each()) {
       im.visible = im.count > 0;
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
