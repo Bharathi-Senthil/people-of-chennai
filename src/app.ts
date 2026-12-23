@@ -414,9 +414,11 @@ export class App {
     const f = stop ? [Math.cos(stop.angle), Math.sin(stop.angle)] : (FRONT[m.id] ?? [0, 1]);
     const n = Math.hypot(...f);
     const base = Math.atan2(f[0] / n, f[1] / n);
-    const deep = m.shape ? Math.max(...m.shape.map(([x, z]) => (x * f[0] + z * f[1]) / n)) : stop && stop.h > 5 ? 66 : (m.size ?? 20);
-    const own = this.geo.meta.sites.some((s) => s.id === m.id); // has a model of its own: stand back and look
-    const wish = own ? 62 : 20 + Math.min(46, (m.long ?? 24) * 0.42);
+    const site = this.geo.meta.sites.find((s) => s.id === m.id); // has a model of its own: stand back and look
+    const reach = site && Math.max(...site.parts.flatMap((p) => p.shape.map(([x, z]) => ((p.x + x - m.x) * f[0] + (p.z + z - m.z) * f[1]) / n)));
+    const deep = reach !== undefined ? reach : m.shape ? Math.max(...m.shape.map(([x, z]) => (x * f[0] + z * f[1]) / n)) : stop && stop.h > 5 ? 66 : (m.size ?? 20);
+    const own = !!site;
+    const wish = own ? 55 : 20 + Math.min(46, (m.long ?? 24) * 0.42);
     const at = (turn: number, back: number) => ({ x: m.x + Math.sin(base + turn) * (deep + back), z: m.z + Math.cos(base + turn) * (deep + back) });
     const onBeach = m.id === 'marina' || m.id === 'elliots';
     if (onBeach) return void (await this.arrive(this.geo.coast(m.z) - 34, m.z, Math.PI / 2, m.name));
