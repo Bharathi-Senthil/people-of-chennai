@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
-import { COLORS, SEED } from './config';
+import { SEED } from './config';
 import { FollowCamera, Input } from './core/controls';
 import { isSoftwareRenderer } from './core/gpu';
 import { Pacer, Post, type Quality } from './core/post';
@@ -21,7 +21,10 @@ import { FRONT, Landmarks } from './world/landmarks';
 import { Streets } from './world/streets';
 import { terrain } from './world/terrain';
 import { City, Ground } from './world/tiles';
-import { SKY_TURN, Sea, createLights, createSky, skyLight } from './world/environment';
+import { Daylight, chennaiNow, liveWeather, type Weather } from './core/daylight';
+import { night } from './core/night';
+import { LampMap, Rain } from './world/rain';
+import { Sea, createLights } from './world/environment';
 import { createMaterials, decalTexture, shopSignTexture, windTime, type Materials } from './world/materials';
 import { Lift } from './entities/lift';
 import { BusStops } from './world/busstops';
@@ -89,6 +92,12 @@ export class App {
   private travelling = false;
   private metro!: Metro;
   private towers!: Towers;
+  private daylight!: Daylight;
+  private rain!: Rain;
+  private lampMap = new LampMap();
+  private lampsAt = { x: Infinity, z: 0, version: -1 };
+  private live = false;
+  private townGlow = new THREE.HemisphereLight('#b9b4b4', '#e8b98a', 0);
   private boards!: Signboards;
   private stops!: BusStops;
   private lift!: Lift;
@@ -147,7 +156,6 @@ export class App {
     }
     const quality = (FORCED !== null ? Math.min(2, Math.max(0, Number(FORCED) || 0)) : slow ? 0 : COARSE ? 1 : 2) as Quality;
     this.post = new Post(this.renderer, quality, slow ? 0 : 4);
-    this.post.exposure = 1.2;
     this.post.resize();
     this.pacer = new Pacer(this.post, (scale) => {
       this.renderer.setPixelRatio(this.basePixels * scale);
@@ -158,9 +166,14 @@ export class App {
     this.labels.domElement.className = 'labels';
     stage.append(this.labels.domElement);
 
-    this.scene.fog = new THREE.Fog(COLORS.fog, 60, 950);
-    this.sky = createSky(this.surfaces.sky);
-    this.scene.add(this.sky);
+    this.scene.fog = new THREE.Fog('#c9cdcb', 70, 1050);
+    this.daylight = new Daylight(this.renderer, this.surfaces.sky);
+    this.sky = this.daylight.sky;
+    this.rain = new Rain(slow ? 900 : COARSE ? 2600 : 6500);
+    this.scene.add(this.sky, this.rain.mesh, this.townGlow);
+    night.lampMap.value = this.lampMap.texture;
+    this.daylight.onThunder = (near) => this.sound.thunderclap(near);
+    this.ui.dayPanel(this.daylight.hour, this.daylight.weather, (h) => this.setHour(h), (w) => void this.setWeather(w));
     this.follow = new FollowCamera(this.camera);
     this.input = new Input(stage);
     this.input.onClick = (ndc) => this.handleClick(ndc);
@@ -227,19 +240,18 @@ export class App {
 
     const stages: Array<[string, (p: (f: number) => void) => void | Promise<void>]> = [
       ['Brewing the filter coffee…', async () => {
-        const [light, geo, streets, stops] = await Promise.all([
-          skyLight(this.renderer), Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready,
+        const [geo, streets, stops] = await Promise.all([
+          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready,
         ]);
-        this.scene.environment = light;
-        this.scene.environmentRotation.y = SKY_TURN;
-        this.scene.environmentIntensity = 1.05;
+        this.daylight.settle(this.scene);
+        this.lights.aim(this.daylight.light);
         this.geo = geo;
         this.streets = streets;
         this.stops = new BusStops(this.materials, this.colliders, streets, stops);
         // Lettering waits for the display font.
         for (const [key, tex] of [['signs', shopSignTexture()], ['decals', decalTexture()]] as const) {
           const m = this.materials[key] as THREE.MeshStandardMaterial;
-          m.map = tex;
+          m.map = m.emissiveMap = tex;
           m.needsUpdate = true;
         }
         const k = geo.landmark('kapali');
@@ -277,14 +289,15 @@ export class App {
         this.signals = new Signals(this.materials, colliders, streets);
         this.cows = new Cows(SEED + 2, this.materials, this.cowSpots());
         this.traffic = new Traffic(SEED + 1, this.materials, this.humans, this.signals, streets, this.lite ? 0.3 : COARSE ? 0.7 : 1);
-        this.traffic.scatter(spawn.x, spawn.z);
         const c = Math.cos(spawn.heading);
         const n = Math.sin(spawn.heading);
         this.traffic.park(spawn.x + c * 1.7 + n * 1.2, spawn.z - n * 1.7 + c * 1.2, spawn.heading + 1.2);
         this.metro = new Metro(this.materials, colliders, this.geo.meta.metro, this.streets, (x, z) => (!this.city.has(x, z) ? 'unknown' : this.city.ground(x, z) === Ground.Road || !this.city.open(x, z) || colliders.blocked(x, z, 0.4) ? 'taken' : 'free'));
         this.boards = new Signboards(this.renderer);
         this.traffic.stops = this.stops;
+        this.traffic.spare = (x, z, r) => this.city.has(x, z) && this.city.ground(x, z) !== Ground.Road && !colliders.blocked(x, z, r);
         this.metro.settle(spawn.x, spawn.z, this.lite ? 200 : 500);
+        this.traffic.scatter(spawn.x, spawn.z);
         this.scene.add(this.signals.group, this.traffic.group, this.cows.group, this.metro.group, this.boards.mesh, this.stops.group);
         this.follow.colliders = colliders;
         this.map.build(this.city, this.geo, streets);
@@ -544,8 +557,20 @@ export class App {
     this.metro?.update(dt, here.x, here.z);
     // The haze thins as one rises above it.
     const fog = this.scene.fog as THREE.Fog;
-    fog.far = THREE.MathUtils.damp(fog.far, this.flight ? 3600 : 950, 2.5, dt);
-    fog.near = THREE.MathUtils.damp(fog.near, this.flight ? 260 : 60, 2.5, dt);
+    const day = this.daylight;
+    day.update(dt, this.scene);
+    fog.far = THREE.MathUtils.damp(fog.far, (this.flight ? 3600 : 1050) * Math.sqrt(day.hazeScale) * (this.flight ? 1 : Math.sqrt(day.hazeScale)), 2.5, dt);
+    fog.near = THREE.MathUtils.damp(fog.near, (this.flight ? 260 : 70) * day.hazeScale, 2.5, dt);
+    fog.color.copy(day.haze);
+    this.lights.sun.color.copy(day.lightColor);
+    this.lights.sun.intensity = day.lightPower;
+    this.lights.aim(day.light);
+    // Under the lamps light comes from everywhere low: enough to see faces by.
+    this.townGlow.intensity = night.lamps.value * 1.15;
+    this.post.exposure = day.exposure;
+    this.rain.update(dt, this.camera, day.rain, day.haze, !!this.player?.raised && this.player.position.y > 3);
+    this.lampGlow();
+    this.lightUp(here.x, here.z);
     this.boards?.update(here.x, here.z);
     this.stops?.update(here.x, here.z);
     this.sea?.update(this.t, here.x, here.z);
@@ -706,7 +731,7 @@ export class App {
     return {
       me: { x: f.x, z: f.z, heading },
       view: Math.atan2(dir.x, dir.z),
-      vehicles: traffic!.vehicles.filter((v) => v !== this.drive?.vehicle && !v.own).map((v) => ({ ...traffic!.place(v), length: traffic!.fleet(v).length, kind: v.kind })),
+      vehicles: traffic!.vehicles.filter((v) => v !== this.drive?.vehicle && !v.own && !v.parked).map((v) => ({ ...traffic!.place(v), length: traffic!.fleet(v).length, kind: v.kind })),
       scooty: this.drive?.vehicle.own ? null : { x: traffic!.scooty.free!.x, z: traffic!.scooty.free!.z },
       people: this.npcs.filter((n) => !n.riding).map((n) => ({ id: n.person.id, name: n.person.name, role: n.person.role, met: this.met.has(n.person.id), x: n.position.x, z: n.position.z })),
     };
@@ -984,6 +1009,51 @@ export class App {
     this.ui.setRide('riding', `Land here`, 'sky');
   }
 
+  // --- time and weather ---------------------------------------------------------------------------------------------
+
+  private setHour(h: number) {
+    this.live = false;
+    this.daylight.hour = h;
+  }
+
+  private async setWeather(w: Weather | 'live') {
+    this.live = w === 'live';
+    if (w !== 'live') {
+      this.daylight.weather = w;
+      return;
+    }
+    this.daylight.hour = chennaiNow().hour;
+    this.ui.setHour(this.daylight.hour);
+    try {
+      const { weather, text } = await liveWeather();
+      if (!this.live) return;
+      this.daylight.weather = weather;
+      this.ui.toast(`Chennai now: ${text}`);
+    } catch {
+      this.ui.toast('Live weather is not available');
+    }
+  }
+
+  /** Lamps, shop lights and signs come up as it gets dark. */
+  private lampGlow() {
+    const on = night.lamps.value;
+    const set = (m: THREE.Material, v: number) => ((m as THREE.MeshStandardMaterial).emissiveIntensity = v);
+    set(this.materials.lamp, 0.35 + on * 5.5);
+    set(this.materials.glow, 1.6 + on * 4.5);
+    set(this.materials.shop, 0.1 + on * 0.95);
+    set(this.materials.signs, 0.04 + on * 0.75);
+    if (this.boards) set(this.boards.mesh.material as THREE.Material, 0.04 + on * 0.95);
+  }
+
+  private lightUp(x: number, z: number) {
+    if (night.lamps.value <= 0 || !this.city) return;
+    const v = this.city.greenery.version;
+    if (Math.hypot(x - this.lampsAt.x, z - this.lampsAt.z) < 24 && this.lampsAt.version === v) return;
+    this.lampsAt = { x, z, version: v };
+    const at = this.lampMap.draw(x, z, this.city.greenery.lampLights());
+    night.lampAt.value.set(at.x, at.z, this.lampMap.size);
+  }
+
   // --- sound --------------------------------------------------------------------------------------------------------
 
   private trainNear: { d: number; v: number } | null = null;
@@ -998,7 +1068,7 @@ export class App {
     const busy = near.reduce((n, v) => n + (v.v > 1 ? 1 : 0), 0);
     this.sound.around({
       sea: THREE.MathUtils.smoothstep(f.x - this.geo.coast(f.z), -230, -15) * (this.flight ? 0.3 : 1), speed: this.drive ? Math.abs(this.drive.speed) : this.flight ? 7 : 0,
-      x: f.x, y: this.flight ? this.flight.h * 0.35 : f.y, z: f.z, heading: Math.atan2(dir.x, dir.z), traffic: near, train: this.trainNear, temple: Math.max(0, temple), quiet: Math.max(0, 1 - busy / 7) * (this.flight ? 0.4 : 1),
+      x: f.x, y: this.flight ? this.flight.h * 0.35 : f.y, z: f.z, heading: Math.atan2(dir.x, dir.z), traffic: near, train: this.trainNear, temple: Math.max(0, temple), quiet: Math.max(0, 1 - busy / 7) * (this.flight ? 0.4 : 1) * (this.daylight.height > -2 ? 1 : 0) * (1 - this.daylight.rain), rain: this.daylight.rain, crickets: this.daylight.height < -4 ? 1 - this.daylight.rain : 0,
     }, dt);
   }
 
@@ -1163,6 +1233,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
       this.ui.closeHelp();
     } else if (this.map.open) return;
     else if (code === 'KeyC') this.toggleSky();
+    else if (code === 'KeyT') this.ui.toggleDay();
     else if (code === 'KeyR') this.offer();
     else if (code === 'KeyH') this.horn();
     else if (code === 'KeyF') this.toggleRide();
@@ -1282,7 +1353,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   /** Read-only state for automated checks. */
   snapshot() {
     const p = this.player ? this.focus : this.spawn;
-    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
   }
 
   private metCount() {

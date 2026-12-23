@@ -19,8 +19,12 @@ interface Item {
 /** A thing drawn many times: one instanced mesh per material. */
 class Stamp {
   meshes: THREE.InstancedMesh[];
+  /** Metres from the ground to the top of the model. */
+  tall = 0;
   constructor(b: MeshBuilder, materials: Materials, readonly max: number, group: THREE.Group) {
     this.meshes = (b.build(materials).children as THREE.Mesh[]).map((m) => {
+      m.geometry.computeBoundingBox();
+      this.tall = Math.max(this.tall, m.geometry.boundingBox!.max.y);
       const im = new THREE.InstancedMesh(m.geometry, m.material as THREE.Material, max);
       im.count = 0;
       im.castShadow = im.receiveShadow = true;
@@ -90,18 +94,20 @@ export class Greenery {
     this.lampStamp = new Stamp(b, materials, 220, this.group);
   }
 
-  add(key: string, trees: Float32Array, lamps: Float32Array, colliders: Colliders) {
+  add(key: string, trees: Float32Array, lamps: Float32Array, colliders: Colliders, walls: Float32Array) {
     const t: Item[] = [];
     const l: Item[] = [];
     const solids: Solid[] = [];
     for (let i = 0; i < trees.length; i += 5) {
-      t.push({ x: trees[i], z: trees[i + 1], kind: trees[i + 2], scale: trees[i + 3], turn: trees[i + 4] });
+      t.push({ x: trees[i], z: trees[i + 1], kind: trees[i + 2], scale: THREE.MathUtils.clamp(trees[i + 3] / this.stamps[trees[i + 2]].tall, 0.4, 2.4), turn: trees[i + 4] });
       solids.push(colliders.addCentered(trees[i], trees[i + 1], 0.5, 0.5, 3));
     }
     for (let i = 0; i < lamps.length; i += 3) {
       l.push({ x: lamps[i], z: lamps[i + 1], kind: 0, scale: 1, turn: lamps[i + 2] });
       solids.push(colliders.addCentered(lamps[i], lamps[i + 1], 0.26, 0.26, 8));
     }
+    for (let i = 0; i < walls.length; i += 8) solids.push(colliders.addShape(walls.slice(i, i + 8), 1.6));
+    this.version++;
     this.items.set(key, { trees: t, lamps: l, solids });
     this.dirty = true;
   }
@@ -111,8 +117,17 @@ export class Greenery {
     if (!k) return;
     for (const s of k.solids) colliders.remove(s);
     this.items.delete(key);
+    this.version++;
     this.dirty = true;
   }
+
+  /** Street lamps standing around the viewer: where their light falls. */
+  *lampLights() {
+    for (const { lamps } of this.items.values()) for (const l of lamps) yield { x: l.x + Math.cos(l.turn) * 1.9, z: l.z - Math.sin(l.turn) * 1.9 };
+  }
+
+  /** Counts up whenever lamps have come or gone. */
+  version = 0;
 
   refresh(x: number, z: number, reach: number) {
     if (!this.dirty && Math.hypot(x - this.at.x, z - this.at.y) < 25) return;

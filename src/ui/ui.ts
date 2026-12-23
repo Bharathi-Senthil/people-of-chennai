@@ -1,4 +1,5 @@
 import { distance } from './map';
+import type { Weather } from '../core/daylight';
 import type { Outfit } from '../data/outfits';
 import type { Person } from '../data/people';
 
@@ -219,6 +220,42 @@ export class UI {
     b.hidden = !text;
     const s = $('span', b);
     if (text && s.textContent !== text) s.textContent = text;
+  }
+
+  /** Time of day and weather. */
+  dayPanel(hour: number, weather: Weather, onHour: (h: number) => void, onWeather: (w: Weather | 'live') => void) {
+    const slider = $('#hour') as HTMLInputElement;
+    const chips = [...document.querySelectorAll<HTMLButtonElement>('#day [data-sky]')];
+    const mark = (w: string) => chips.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.sky === w)));
+    slider.addEventListener('input', () => {
+      this.setHour(Number(slider.value));
+      onHour(Number(slider.value));
+      if (chips.find((c) => c.getAttribute('aria-pressed') === 'true')?.dataset.sky === 'live') mark('');
+    });
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#day [data-hour]')) b.addEventListener('click', () => {
+      this.setHour(Number(b.dataset.hour));
+      onHour(Number(b.dataset.hour));
+    });
+    for (const c of chips) c.addEventListener('click', () => {
+      mark(c.dataset.sky!);
+      onWeather(c.dataset.sky as Weather | 'live');
+    });
+    this.setHour(hour);
+    mark(weather);
+    $('#day-btn').addEventListener('click', () => this.toggleDay());
+    $('#day .close').addEventListener('click', () => this.toggleDay());
+  }
+
+  toggleDay() {
+    const p = $('#day');
+    p.hidden = !p.hidden;
+  }
+
+  setHour(h: number) {
+    ($('#hour') as HTMLInputElement).value = String(h);
+    const m = Math.round((h % 24) * 60);
+    const H = Math.floor(m / 60) % 24;
+    $('#day output').textContent = `${H % 12 || 12}:${String(m % 60).padStart(2, '0')} ${H < 12 ? 'am' : 'pm'}`;
   }
 
   onSky(fn: () => void) {

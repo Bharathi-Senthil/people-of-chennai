@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { night } from '../core/night';
 import { SHOP_NAMES } from './materials';
 import type { Materials } from './materials';
 import type { Colliders, Solid } from './colliders';
@@ -57,11 +58,22 @@ export class City {
     this.worker.onerror = (e) => console.error('Map worker:', e.message);
     this.post({ type: 'init', meta: geo.meta, base: import.meta.env.BASE_URL, shops: SHOP_NAMES.length });
     // Under everything, so the seams between surfaces never show sky.
-    const { bounds: [x0, z0, , z1], coast } = geo.meta;
+    const { bounds: [x0, z0, x1, z1], coast } = geo.meta;
     const edge = new THREE.Shape([new THREE.Vector2(x0 - 3000, -(z0 - 3000)), ...coast.x.map((x, i) => new THREE.Vector2(x + 4, -(coast.z0 + i * coast.step))), new THREE.Vector2(x0 - 3000, -(z1 + 3000))]);
     const under = new THREE.Mesh(new THREE.ShapeGeometry(edge).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#8d8272', roughness: 1, side: THREE.DoubleSide }));
     under.position.y = -0.12;
+    // Triangles this large (50 km) are imprecise in depth and could cover the road: draw them first and let everything else win.
+    under.renderOrder = -0.5;
+    under.material.depthWrite = false;
     this.group.add(under);
+    // The colour of the land from space, for every open surface.
+    const W = Math.floor((x1 - x0) / 16);
+    const H = Math.floor((z1 - z0) / 16);
+    const earth = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}map/ground.webp`);
+    earth.colorSpace = THREE.SRGBColorSpace;
+    earth.flipY = false;
+    night.earth.value = earth;
+    night.earthAt.value.set(x0, z0, W * 16, H * 16);
   }
 
   private post(m: Request) {
@@ -155,7 +167,8 @@ export class City {
         if (!t || !t.wanted || t.detail) continue;
         t.detail = this.build(m.meshes, false);
         this.group.add(t.detail);
-        this.greenery.add(m.key, m.trees, m.lamps, this.colliders);
+        this.greenery.add(m.key, m.trees, m.lamps, this.colliders, m.walls);
+        for (const o of t.base.children) if (o.name === 'canopy') o.visible = false;
       }
     }
   }
@@ -200,6 +213,7 @@ export class City {
 
   private undress(t: Tile) {
     if (t.detail) City.free(t.detail);
+    for (const o of t.base.children) if (o.name === 'canopy') o.visible = true;
     t.detail = null;
     t.wanted = false;
     this.greenery.remove(t.key, this.colliders);

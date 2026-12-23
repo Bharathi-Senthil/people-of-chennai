@@ -9,7 +9,7 @@ import { Streets, Road } from './streets';
  *   base    ground, roads and every building as painted walls and a roof: seen from far away
  *   detail  what you only see from the street: shops, balconies, sunshades, parapets, tanks, kerbs, markings
  */
-type Mat = 'concrete' | 'window' | 'facade' | 'glass' | 'flat' | 'shop' | 'signs' | 'rail' | 'smooth' | 'kerb' | 'asphalt' | 'paving' | 'ground' | 'grass' | 'sand' | 'canal' | 'court' | 'ballast' | 'metal' | 'roof';
+type Mat = 'canopy' | 'concrete' | 'window' | 'facade' | 'glass' | 'flat' | 'shop' | 'signs' | 'rail' | 'smooth' | 'kerb' | 'asphalt' | 'paving' | 'ground' | 'grass' | 'sand' | 'canal' | 'court' | 'ballast' | 'metal' | 'roof';
 
 export interface Mesh {
   key: Mat;
@@ -38,7 +38,7 @@ export type Reply =
   | { type: 'ready' }
   | { type: 'tile'; pack: string; key: string; x: number; z: number; meshes: Mesh[]; solids: Solids; grid: Uint8Array }
   | { type: 'packDone'; pack: string }
-  | { type: 'detail'; key: string; meshes: Mesh[]; trees: Float32Array; lamps: Float32Array };
+  | { type: 'detail'; key: string; meshes: Mesh[]; trees: Float32Array; lamps: Float32Array; walls: Float32Array };
 
 const cache = new Map<string, Tile>();
 let meta: MapMeta;
@@ -63,11 +63,11 @@ class Buf {
   uv: number[] = [];
   col: number[] = [];
   idx: number[] = [];
-  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, c: [number, number, number], k = 1) {
+  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, c: [number, number, number], k = 1, a = 255) {
     this.pos.push(x, y, z);
     this.nor.push(nx * 127, ny * 127, nz * 127, 0);
     this.uv.push(u, v);
-    this.col.push(Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k), 255);
+    this.col.push(Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k), a);
     return this.pos.length / 3 - 1;
   }
 }
@@ -184,8 +184,8 @@ function wall(b: Building, i: number): Frame {
 
 //             dirt     road     walk     park     sand     water    pitch    rail     path
 const GROUND: Array<[Mat, string, number]> = [
-  ['ground', '#a89c88', 0], ['asphalt', COLORS.asphalt, 0.03], ['paving', COLORS.sidewalk, 0.16], ['grass', '#8CC063', 0.05], ['sand', COLORS.sand, 0.04],
-  ['canal', '#4b5a4a', 0.012], ['court', '#a78e68', 0.06], ['ballast', '#7d766c', 0.07], ['paving', '#b7ac9b', 0.04],
+  ['ground', '#978c7c', 0], ['asphalt', COLORS.asphalt, 0.03], ['paving', COLORS.sidewalk, 0.16], ['grass', '#6f8a4c', 0.05], ['sand', COLORS.sand, 0.04],
+  ['canal', '#4b5a4a', 0.012], ['court', '#a78e68', 0.06], ['ballast', '#7d766c', 0.07], ['paving', '#aaa294', 0.04],
 ];
 
 function makeBase(t: Tile): Mesh[] {
@@ -221,19 +221,21 @@ function makeBase(t: Tile): Mesh[] {
     const vs = h.kind === 3 ? h.floors : h.kind === 4 ? h.floors : h.floors;
     for (let i = 0; i < n; i++) {
       const f = wall(h, i);
-      const bays = Math.max(1, Math.round(f.len / 3));
+      const { bays, off, layer } = skinOf(h, i, f.len);
       const blank = f.len < 1.7 && mat === 'facade';
-      const off = Math.floor(hash(h.seed * 97, i) * 4) / 4;
+      // Whole repeats added to u make every wall's windows its own, so different ones are lit at night.
       const [u0, u1, v1] = blank ? [0.01, 0.01, 0.01] : [off, off + bays / 4, vs];
-      const q = b.vert(f.x + f.ex * f.len, -0.1, f.z + f.ez * f.len, f.nx, 0, f.nz, u0, blank ? 0.01 : 0, c, 0.78);
-      b.vert(f.x, -0.1, f.z, f.nx, 0, f.nz, u1, blank ? 0.01 : 0, c, 0.78);
-      b.vert(f.x, h.h, f.z, f.nx, 0, f.nz, u1, v1, c);
-      b.vert(f.x + f.ex * f.len, h.h, f.z + f.ez * f.len, f.nx, 0, f.nz, u0, v1, c);
+      const a = mat === 'facade' ? (blank ? 3 : layer) : 255;
+      const q = b.vert(f.x + f.ex * f.len, -0.1, f.z + f.ez * f.len, f.nx, 0, f.nz, u0, blank ? 0.01 : 0, c, 0.78, a);
+      b.vert(f.x, -0.1, f.z, f.nx, 0, f.nz, u1, blank ? 0.01 : 0, c, 0.78, a);
+      b.vert(f.x, h.h, f.z, f.nx, 0, f.nz, u1, v1, c, 1, a);
+      b.vert(f.x + f.ex * f.len, h.h, f.z + f.ez * f.len, f.nx, 0, f.nz, u0, v1, c, 1, a);
       b.idx.push(q, q + 1, q + 2, q, q + 2, q + 3);
     }
     // Roof.
     const r = out.get('roof');
-    const rc = rgb(h.kind === 5 ? ['#8d9aa0', '#a7a39a', '#7f8f86', '#b0705a'][Math.floor(h.seed * 4)] : h.kind === 6 ? ['#5c7f9a', '#b8623f', '#8d9aa0', '#4f7d5a'][Math.floor(h.seed * 4)] : ['#c9bba6', '#b9ab98', '#c4917a', '#d3c9b8'][Math.floor(h.seed * 4)]);
+    // Its colour is the one satellites see: whitewash, brick tiles, blue sheet, weathered cement.
+    const rc: [number, number, number] = [h.roof[0], h.roof[1], h.roof[2]].map((v) => Math.min(255, v * 1.12 + 14)) as [number, number, number];
     const contour = Array.from({ length: n }, (_, i) => new Vector2(h.pts[i * 2], h.pts[i * 2 + 1]));
     const first = r.pos.length / 3;
     for (const p of contour) r.vert(p.x, h.h - 0.001, p.y, 0, 1, 0, p.x / 3, p.y / 3, rc);
@@ -244,7 +246,49 @@ function makeBase(t: Tile): Mesh[] {
       else r.idx.push(first + p, first + s, first + q);
     }
   }
+  // Trees too far away to be drawn leaf by leaf.
+  const can = out.get('canopy');
+  for (let i = 0; i < t.trees.length; i += 3) {
+    const x = x0 + t.trees[i] / 100;
+    const z = z0 + t.trees[i + 1] / 100;
+    const high = t.trees[i + 2] / 100;
+    const wide = Math.min(6, high * 0.42) * (0.85 + 0.3 * hash(x, z));
+    const g = 0.8 + 0.4 * hash(z, x);
+    const c: [number, number, number] = [50 * g, 68 * g, 34 * g];
+    const at = can.pos.length / 3;
+    can.vert(x, high, z, 0, 1, 0, 0, 0, c, 1.2);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * 6.283 + high;
+      const w = wide * (0.8 + 0.4 * hash(x + k, z));
+      can.vert(x + Math.cos(a) * w, high * 0.66, z + Math.sin(a) * w, Math.cos(a) * 0.7, 0.7, Math.sin(a) * 0.7, 0, 0, c);
+      can.vert(x + Math.cos(a) * w * 0.55, high * 0.3, z + Math.sin(a) * w * 0.55, Math.cos(a), -0.2, Math.sin(a), 0, 0, c, 0.6);
+    }
+    for (let k = 0; k < 6; k++) {
+      const p = at + 1 + k * 2;
+      const q = at + 1 + ((k + 1) % 6) * 2;
+      can.idx.push(at, q, p, p, q, p + 1, q, q + 1, p + 1);
+    }
+  }
   return out.meshes();
+}
+
+/** Openings of each facade type, bay by bay: left and right in pixels of 256 to a bay, and whether it is a balcony door. */
+const OPENINGS: Array<Array<[number, number, boolean] | null>> = [
+  [[66, 190, false], [40, 126, false], [60, 196, false], [84, 164, true]],
+  [[44, 212, false], [58, 198, true], [44, 212, false], [52, 142, false]],
+  [[70, 186, false], null, [58, 200, false], [92, 168, true]],
+  [null, null, null, [90, 176, false]],
+  [null, null, null, null],
+];
+
+/** Which facade a wall wears, how many bays it has and where in the pattern it starts. */
+function skinOf(h: Building, i: number, len: number) {
+  const bays = Math.max(1, Math.round(len / 3));
+  const u = hash(h.seed * 31, 5);
+  const own = h.kind === 4 ? 4 : h.kind === 0 && h.floors < 3 ? (u < 0.6 ? 2 : 0) : h.floors > 3 ? (u < 0.62 ? 1 : 0) : u < 0.28 ? 1 : u < 0.5 ? 2 : 0;
+  const plain = h.kind !== 4 && i !== h.front && hash(h.seed * 53, i) < 0.6;
+  const start = Math.floor(hash(h.seed * 97, i) * 240);
+  return { bays, layer: plain ? 3 : own, off: start / 4, start };
 }
 
 const RAILS = ['#2B2E33', '#2B2E33', '#F2F0EA', '#2F5D43', '#3F6F6B'];
@@ -253,7 +297,7 @@ function dress(out: Out, h: Building) {
   const n = h.pts.length / 2;
   const R = (k: number) => hash(h.seed * 1000, k);
   const y = 0;
-  const trim = R(1) < 0.5 ? COLORS.ledge : `#${new Color(h.color).offsetHSL(0, -0.05, -0.1).getHexString()}`;
+  const trim = R(1) < 0.35 ? '#D8D4CA' : `#${new Color(h.color).offsetHSL(0, -0.04, -0.07).getHexString()}`;
   let area = 0;
   let cx = 0;
   let cz = 0;
@@ -300,15 +344,17 @@ function dress(out: Out, h: Building) {
     if (h.kind !== 5) for (let k = 1; k < h.floors; k++) if (h.floors < 9 || k % 2) out.box('flat', f, -0.05, f.len + 0.05, k * high - 0.08, k * high + 0.06, 0, 0.13, trim);
     const ph = h.kind === 5 ? 0.35 : 0.85;
     out.box('flat', f, 0, f.len, h.h - 0.2, h.h + ph, -0.16, 0.012, h.color);
-    out.box('flat', f, -0.03, f.len + 0.03, h.h + ph, h.h + ph + 0.07, -0.2, 0.05, COLORS.ledge);
+    out.box('flat', f, -0.03, f.len + 0.03, h.h + ph, h.h + ph + 0.07, -0.2, 0.05, '#CFCBC1');
     if (h.kind === 5 || f.len < 2.4) continue;
     const bays = Math.max(1, Math.round(f.len / 3));
     const bay = f.len / bays;
-    const pattern = Math.floor(R(5) * 5);
-    const balcony = (fl: number, k: number) =>
-      front && h.dist > 0.6 && h.kind !== 4 && bay > 1.9 && fl >= (shop ? 2 : 1) && fl < h.floors && (pattern === 0 || (pattern < 3 && k % 2 === 0) || (pattern === 3 && hash(h.seed + fl, k) < 0.5));
+    const { layer, start } = skinOf(h, i, f.len);
+    // The pattern runs from the far end of the wall towards its start.
+    const at = (k: number) => OPENINGS[layer][(start + bays - 1 - k) % 4];
+    const balconies = R(5) < 0.72;
+    const balcony = (fl: number, k: number) => balconies && (front || layer !== 3) && h.dist > 0.6 && h.kind !== 4 && bay > 1.9 && fl >= 1 && fl < h.floors && !!at(k)?.[2];
     const railC = RAILS[Math.floor(R(6) * RAILS.length)];
-    const street = front || (h.dist < 14 && R(20 + i) < 0.6);
+    const street = h.kind !== 4 && (front || layer !== 3 || R(20 + i) < 0.5);
     if (street) {
       for (let k = 0; k < bays; k++) {
         const s = (k + 0.5) * bay;
@@ -326,16 +372,22 @@ function dress(out: Out, h: Building) {
               if (sg > 0) out.panel('rail', g, 0, 0.98, yy + 0.17, yy + 1.07, 0, railC, 0, 0, 1, 1);
               else out.panel('rail', { ...g, x: g.x - f.nx * 0.98, z: g.z - f.nz * 0.98 }, 0, 0.98, yy + 0.17, yy + 1.07, 0, railC, 0, 0, 1, 1);
             }
-            if (hash(h.seed + k, fl) < 0.4) {
+            if (hash(h.seed + k, fl) < 0.3) {
               // Washing on the line.
-              const cloth = ['#E63946', '#FFBE0B', '#3A86FF', '#F15BB5', '#06D6A0', '#FB8500', '#8338EC', '#FFFFFF'];
+              const cloth = ['#8f3b3f', '#c9a75a', '#4d6b8f', '#b98a94', '#6f9184', '#d8d4ca', '#5f5670', '#ece9e2'];
               for (let w = 0; w < 3; w++) {
                 const c0 = a + 0.25 + w * (L / 3.2);
                 out.panel('flat', f, c0, c0 + 0.5, yy + 1.15, yy + 1.95, 0.7, cloth[Math.floor(hash(k + w, h.seed * 50 + fl) * 8)], 0, 0, 1, 1);
                 out.panel('flat', { ...f, x: f.x + f.ex * f.len + f.nx * 1.4, z: f.z + f.ez * f.len + f.nz * 1.4, ex: -f.ex, ez: -f.ez, nx: -f.nx, nz: -f.nz }, f.len - c0 - 0.5, f.len - c0, yy + 1.15, yy + 1.95, 0.7, cloth[Math.floor(hash(k + w, h.seed * 50 + fl) * 8)], 0, 0, 1, 1);
               }
             }
-          } else if (!balcony(fl + 1, k)) out.box('flat', f, s - bay * 0.32, s + bay * 0.32, yy + 2.36, yy + 2.44, 0, 0.5, trim);
+          } else if (layer !== 1 && at(k) && !balcony(fl + 1, k)) {
+            // Concrete sunshade over the window that is really there.
+            const [p0, p1] = at(k)!;
+            const e = (bays - 1 - k) * bay;
+            const [a, z] = [f.len - (e + (p1 / 256) * bay) - 0.16, f.len - (e + (p0 / 256) * bay) + 0.16];
+            if (yy + 2.4 < h.h) out.box('flat', f, a, z, yy + 2.28, yy + 2.36, 0, 0.46, trim, 0.94);
+          }
         }
       }
     }
@@ -404,17 +456,18 @@ function dress(out: Out, h: Building) {
     const g: Frame = { ...fr, x: cx - fr.ex * 1.3 - fr.nx * 1.2, z: cz - fr.ez * 1.3 - fr.nz * 1.2, len: 2.6 };
     const back = r * 0.18;
     out.box('flat', { ...g, x: g.x - fr.nx * back, z: g.z - fr.nz * back }, 0, 2.6, h.h, h.h + 2.4, 0, 2.4, h.color);
-    out.box('flat', { ...g, x: g.x - fr.nx * back, z: g.z - fr.nz * back }, -0.2, 2.8, h.h + 2.4, h.h + 2.52, -0.2, 2.6, COLORS.ledge);
+    out.box('flat', { ...g, x: g.x - fr.nx * back, z: g.z - fr.nz * back }, -0.2, 2.8, h.h + 2.4, h.h + 2.52, -0.2, 2.6, '#CFCBC1');
   }
   const tanks = area > 140 ? 2 : 1;
+  const tankColor = R(12) < 0.62 ? COLORS.tank : R(12) < 0.85 ? '#d9d6cc' : '#2f5a7a';
   for (let k = 0; k < tanks; k++) {
     const x = cx + fr.ex * r * (k ? -0.28 : 0.28) + fr.nx * r * 0.12;
     const z = cz + fr.ez * r * (k ? -0.28 : 0.28) + fr.nz * r * 0.12;
     if (!inside(x, z)) continue;
     const s: Frame = { ...fr, x: x - fr.ex * 0.65 - fr.nx * 0.65, z: z - fr.ez * 0.65 - fr.nz * 0.65, len: 1.3 };
     out.box('flat', s, 0, 1.3, h.h, h.h + 0.5, 0, 1.3, '#9A948A');
-    out.drum('smooth', x, h.h + 0.5, z, 0.56, 0.54, 1.15, 12, COLORS.tank);
-    out.drum('smooth', x, h.h + 1.65, z, 0.54, 0.16, 0.18, 12, COLORS.tank);
+    out.drum('smooth', x, h.h + 0.5, z, 0.56, 0.54, 1.15, 12, tankColor);
+    out.drum('smooth', x, h.h + 1.65, z, 0.54, 0.16, 0.18, 12, tankColor);
   }
 }
 
@@ -480,7 +533,7 @@ function makeDetail(t: Tile) {
   const trees: number[] = [];
   const lamps: number[] = [];
   // kind: 0-7 street trees, 8-10 palms
-  const plant = (x: number, z: number, kind: number, scale: number) => trees.push(x, z, kind, scale, hash(x, z) * 6.28);
+  const plant = (x: number, z: number, kind: number, height: number) => trees.push(x, z, kind, height, hash(x, z) * 6.28);
   const p = { x: 0, z: 0, dx: 0, dz: 0 };
   const mark = (x: number, z: number, dx: number, dz: number, len: number, wide: number, color: string) => {
     const f: Frame = { x: x - (dx * len) / 2 + (dz * wide) / 2, z: z - (dz * len) / 2 - (dx * wide) / 2, ex: dx, ez: dz, nx: dz, nz: -dx, len };
@@ -530,11 +583,13 @@ function makeDetail(t: Tile) {
           const x = p.x - p.dz * off * side;
           const z = p.z + p.dx * off * side;
           if (!own(x, z) || ground(x, z) === 1 || ground(x, z) === 5) continue;
+          // The canopy map misses young trees: a few saplings along the kerb.
           const u = hash(x, z);
-          if (u < (big ? 0.62 : 0.34) && !taken(x, z, 1.1)) plant(x, z, Math.floor(hash(z, x) * 8), 0.75 + 0.45 * u);
+          if (u < 0.1 && !taken(x, z, 1.1)) plant(x, z, Math.floor(hash(z, x) * 8), 3 + 9 * u);
         }
-        if (big) {
-          for (let s = 8 + (side > 0 ? 15 : 0); s < len - 5; s += 30) {
+        // Lamps on both sides of main roads, one side of the lanes.
+        if (big || (side > 0 && len > 16)) {
+          for (let s = big ? 8 + (side > 0 ? 15 : 0) : Math.min(11, len / 2); s < len - 5; s += big ? 30 : 34) {
             streets.sample(e * 2, s, p);
             const off = w / 2 + 0.4;
             const x = p.x - p.dz * off * side;
@@ -545,21 +600,72 @@ function makeDetail(t: Tile) {
       }
     }
   }
-  // Rails.
-  for (let i = 0; i < t.trees.length; i += 2) plant(x0 + t.trees[i] / 100, z0 + t.trees[i + 1] / 100, Math.floor(hash(i, t.tx) * 8), 1.05);
-  // Parks fill with trees; palms line the back of the beach.
-  for (let j = 0; j < T / 2; j += 4) {
-    for (let i = 0; i < T / 2; i += 4) {
-      const g = t.grid[j * (T / 2) + i];
-      const x = x0 + (i + hash(i + t.tx * 7, j)) * 2 + 1;
-      const z = z0 + (j + hash(j, i + t.tz * 5)) * 2 + 1;
-      if (g === 3 && hash(x, z) < 0.42 && ground(x, z) === 3 && !taken(x, z, 1.4)) plant(x, z, Math.floor(hash(z, x) * 8), 0.9 + hash(x, i) * 0.5);
-      // Open ground between buildings is rarely bare: neem, mango, a few palms.
-      else if (g === 0 && hash(x + 3, z) < 0.085 && ground(x + 2, z) === 0 && ground(x - 2, z) === 0 && !taken(x, z, 2.2)) plant(x, z, hash(x, z + 9) < 0.2 ? 8 + Math.floor(hash(x, z) * 3) : Math.floor(hash(z, x) * 8), 0.8 + hash(x, i) * 0.5);
-      else if (g === 4 && ground(x - 14, z) !== 4 && ground(x - 14, z) !== 255 && hash(z, x) < 0.35 && !taken(x, z, 1)) plant(x, z, 8 + Math.floor(hash(x, z) * 3), 1);
+  // Real trees at their real height. Coconut palms are common among those of middling size.
+  for (let i = 0; i < t.trees.length; i += 3) {
+    const [x, z, high] = [x0 + t.trees[i] / 100, z0 + t.trees[i + 1] / 100, t.trees[i + 2] / 100];
+    const u = hash(x, z);
+    plant(x, z, high > 6 && high < 13 && u < 0.16 ? 8 + Math.floor(u * 18.7) : Math.floor(hash(z, x) * 8), high);
+  }
+  // Palms line the back of the beach.
+  for (let j = 0; j < T / 2; j += 4) for (let i = 0; i < T / 2; i += 4) {
+    const x = x0 + (i + hash(i + t.tx * 7, j)) * 2 + 1;
+    const z = z0 + (j + hash(j, i + t.tz * 5)) * 2 + 1;
+    if (t.grid[j * (T / 2) + i] === 4 && ground(x - 14, z) !== 4 && ground(x - 14, z) !== 255 && hash(z, x) < 0.35 && !taken(x, z, 1)) plant(x, z, 8 + Math.floor(hash(x, z) * 3), 9);
+  }
+  // Compound walls with a gate, between a house and its street.
+  const walls: number[] = [];
+  for (const h of t.buildings) {
+    if (h.kind === 6 || h.kind === 1 || h.kind === 5 || h.front >= h.pts.length / 2 || h.dist < 1.5 || h.dist > 16 || hash(h.seed * 71, 3) < 0.12) continue;
+    const f = wall(h, h.front);
+    if (f.len < 4) continue;
+    const d = Math.min(h.dist - 0.45, 5.5);
+    const tall = 1.25 + hash(h.seed * 19, 1) * 0.6;
+    const color = hash(h.seed * 19, 2) < 0.6 ? h.color : '#B4AEA2';
+    const gate = Math.min(3.4, f.len * 0.4);
+    const g0 = (f.len - gate) * (hash(h.seed * 19, 4) < 0.5 ? 0.12 : 0.85);
+    const [a0, a1] = [-1.1, f.len + 1.1];
+    const P = (q: number, e: number) => [f.x + f.ex * q + f.nx * e, f.z + f.ez * q + f.nz * e] as const;
+    const free = (q: number, e: number) => {
+      const [x, z] = P(q, e);
+      const g = ground(x, z);
+      return g !== 1 && g !== 2 && g !== 5 && g !== 255 && !taken(x, z, 0.12);
+    };
+    const run = (q0: number, q1: number) => {
+      if (q1 - q0 < 0.6) return;
+      for (let q = q0; q <= q1; q += Math.min(1.5, q1 - q0)) if (!free(q, d)) return;
+      out.box('flat', f, q0, q1, -0.05, tall, d - 0.1, d + 0.1, color, 0.95);
+      out.box('flat', f, q0 - 0.04, q1 + 0.04, tall, tall + 0.08, d - 0.15, d + 0.15, '#C2BDB2');
+      for (const e of [d - 0.1, d + 0.1]) walls.push(...P(e < d ? q0 : q1, e), ...P(e < d ? q1 : q0, e));
+    };
+    run(a0, g0);
+    run(g0 + gate, a1);
+    if (free(g0, d) && free(g0 + gate, d)) {
+      for (const q of [g0 - 0.18, g0 + gate + 0.18]) {
+        out.box('flat', f, q - 0.2, q + 0.2, 0, tall + 0.35, d - 0.2, d + 0.2, color);
+        out.box('flat', f, q - 0.26, q + 0.26, tall + 0.35, tall + 0.43, d - 0.26, d + 0.26, '#C2BDB2');
+      }
+      // One leaf of the gate stands open.
+      const paintwork = ['#2f3236', '#5c2f2a', '#3a4d44', '#6b6f73'][Math.floor(hash(h.seed * 19, 6) * 4)];
+      const steel = (leaf: Frame, len: number) => {
+        for (const y of [0.12, tall * 0.55, tall - 0.05]) out.box('metal', leaf, 0, len, y, y + 0.05, -0.02, 0.02, paintwork);
+        for (let q = 0; q <= len + 0.01; q += len / 9) out.box('metal', leaf, q - 0.012, q + 0.012, 0.1, tall, -0.012, 0.012, paintwork);
+        out.box('metal', leaf, 0.04, len - 0.04, 0.14, tall * 0.52, -0.008, 0.008, paintwork);
+      };
+      const [x1, z1] = P(g0, d);
+      steel({ ...f, x: x1, z: z1 }, gate / 2);
+      const [x2, z2] = P(g0 + gate, d);
+      steel({ x: x2, z: z2, ex: -f.nx, ez: -f.nz, nx: f.ex, nz: f.ez, len: gate / 2 }, gate / 2);
+    }
+    // Sides, back to the house.
+    for (const q of [a0, a1]) {
+      let ok = true;
+      for (let e = 0.3; e < d; e += 1) ok &&= free(q, e);
+      if (!ok || d < 1.2) continue;
+      const [x, z] = P(q, 0);
+      out.box('flat', { x, z, ex: f.nx, ez: f.nz, nx: -f.ex, nz: -f.ez, len: d }, 0, d - 0.1, -0.05, tall - 0.02, -0.08, 0.08, color, 0.9);
     }
   }
-  return { meshes: out.meshes(), trees: new Float32Array(trees), lamps: new Float32Array(lamps) };
+  return { meshes: out.meshes(), trees: new Float32Array(trees), lamps: new Float32Array(lamps), walls: new Float32Array(walls) };
 }
 
 const send = (r: Reply, meshes: Mesh[] = [], more: ArrayBufferLike[] = []) =>
@@ -602,7 +708,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     send({ type: 'packDone', pack: r.id });
   } else if (r.type === 'detail') {
     const t = cache.get(r.key);
-    const d = t ? makeDetail(t) : { meshes: [], trees: new Float32Array(), lamps: new Float32Array() };
-    send({ type: 'detail', key: r.key, ...d }, d.meshes, [d.trees.buffer, d.lamps.buffer]);
+    const d = t ? makeDetail(t) : { meshes: [], trees: new Float32Array(), lamps: new Float32Array(), walls: new Float32Array() };
+    send({ type: 'detail', key: r.key, ...d }, d.meshes, [d.trees.buffer, d.lamps.buffer, d.walls.buffer]);
   } else for (const k of r.keys) cache.delete(k);
 };

@@ -63,6 +63,28 @@ def coverage():
 COVER = coverage()
 
 
+class Raster:
+    """One of satellite.py's rasters, looked up in map metres."""
+    def __init__(self, name):
+        import rasterio
+        with rasterio.open(os.path.join(SRC.split(',')[0], name)) as r:
+            self.a = r.read()
+            t = r.transform
+        self.px = t.a * KX
+        self.x0, self.z0 = xz(t.c, t.f)
+
+    def at(self, x, z):
+        i = np.clip(((np.asarray(z) - self.z0) / self.px).astype(int), 0, self.a.shape[1] - 1)
+        j = np.clip(((np.asarray(x) - self.x0) / self.px).astype(int), 0, self.a.shape[2] - 1)
+        return self.a[:, i, j]
+
+
+def paint(dn):
+    """Surface reflectance (x 10 000) to display colour, 0..255 per channel."""
+    v = np.clip(np.asarray(dn, float) / 10000 * 1.75, 0, 1)
+    return np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055) * 255
+
+
 def read(name):
     out = []
     clip = box(*BBOX)
@@ -211,6 +233,26 @@ def metro(seg, infra):
     return lines, stations
 
 
+def measure(tall, p):
+    """Height of a building in the satellite height map, metres: the upper part of what lies inside its outline."""
+    if p.area < 24:
+        return None
+    a, b, c, d = p.bounds
+    s = 2 if p.area < 900 else 4
+    X, Z = np.meshgrid(np.arange(a + s / 2, c, s), np.arange(b + s / 2, d, s))
+    X, Z = X.ravel(), Z.ravel()
+    k = shapely.contains_xy(p, X, Z)
+    if not k.any():
+        return None
+    v = tall.at(X[k], Z[k])[0] / 2
+    v = v[v > 1.2]
+    if len(v) < max(1, k.sum() * .16):
+        return None
+    t = float(np.percentile(v, 78))
+    # Against 2 000 buildings of known height the map is true from seven floors up and a little low below that.
+    return t * (1.12 if t < 16 else 1.05)
+
+
 def tile(key):
     """Everything on one tile, as bytes."""
     tx, tz = key
@@ -326,7 +368,7 @@ def tile(key):
         if not g.is_empty:
             shapely.prepare(g)
             grid[shapely.contains_xy(g, gx, gz)] = kind
-    trees = np.array([[p.x - x0, p.y - z0] for p in G['trees_g'] if cell.contains(p)]).reshape(-1, 2)
+    trees = plant(x0, z0, unary_union([road.buffer(.5), water, rail.buffer(1), G['viaduct_u'].intersection(near) if not G['viaduct_u'].is_empty else Polygon()]), solid, ocean)
     own = [h for h in houses if h[4]]
     out += struct.pack('<hhHHHH', tx, tz, counts, len(own), len(kerbs), len(trees))
     out += body
@@ -360,13 +402,50 @@ def tile(key):
                 s = min(ln, 14) - target.distance(m) * 2.2
                 if s > score:
                     score, front = s, k
-        out += struct.pack('<BBBBBB', len(c), min(255, floors), kind, front, min(255, max(0, int(dist * 10))), cls)
+        roof = paint(G['colour'].at(g.centroid.x, g.centroid.y)[:3])
+        out += struct.pack('<BBBBBBBBB', len(c), min(255, floors), kind, front, min(255, max(0, int(dist * 10))), cls, *(int(v) for v in roof))
         out += np.round((c - [x0, z0]) * 50).astype(np.int16).tobytes()  # 2 cm; may stick out of the tile
     for k in kerbs:
         out += struct.pack('<H', len(k)) + k.tobytes()
-    out += (np.clip(trees, 0, TILE) * Q).astype(np.uint16).tobytes()
+    out += (np.clip(trees, 0, TILE) * Q).astype(np.uint16).tobytes()  # height too, in centimetres
     out += grid.tobytes()
     return key, bytes(out)
+
+
+def plant(x0, z0, keep_off, solid, ocean):
+    """Trees where the canopy map has a crown: x, z from the tile's corner and height, in metres."""
+    c = G['canopy']
+    n = int(TILE / c.px)
+    gx = x0 + (np.arange(n) + .5) * c.px
+    gz = z0 + (np.arange(n) + .5) * c.px
+    X, Z = np.meshgrid(gx, gz)
+    h = c.at(X.ravel(), Z.ravel())[0].reshape(n, n) / 4
+    # A crown is a local high point; big crowns stand further apart.
+    pad = np.pad(h, 3, 'constant')
+    top = np.max([pad[3 + i:3 + i + n, 3 + j:3 + j + n] for i in range(-3, 4) for j in range(-3, 4) if i * i + j * j <= (9 if (i or j) else 0)], axis=0)
+    jitter = np.random.default_rng(abs(int(x0 * 7 + z0))).random((n, n)) * 1e-3
+    peak = np.argwhere((h >= 2.8) & (h >= top))
+    order = np.argsort([-(h[i, j] + jitter[i, j]) for i, j in peak]) if len(peak) else []
+    barred = unary_union([keep_off, solid.buffer(.9), ocean])
+    shapely.prepare(barred)
+    out, spots = [], []
+    for k in order:
+        i, j = peak[k]
+        x, z, t = X[i, j], Z[i, j], h[i, j]
+        gap = 3.4 + t * .22
+        if any((x - a) ** 2 + (z - b) ** 2 < gap * gap for a, b in spots):
+            continue
+        # The crown may hang over a road or a roof; the trunk stands beside it.
+        for d in (0, 1.5, 3, 4.5, 6):
+            tries = [(x, z)] if d == 0 else [(x + math.cos(q * .785) * d, z + math.sin(q * .785) * d) for q in range(8)]
+            ok = next(((a, b) for a, b in tries if x0 < a < x0 + TILE and z0 < b < z0 + TILE and not shapely.contains_xy(barred, a, b)), None)
+            if ok:
+                spots.append((x, z))
+                out.append((ok[0] - x0, ok[1] - z0, min(t, 28)))
+                break
+        if len(out) >= 460:
+            break
+    return np.array(out).reshape(-1, 3)
 
 
 def deflate(b):
@@ -388,7 +467,7 @@ def main():
     green = {'park', 'garden', 'grass', 'village_green', 'recreation_ground', 'playground', 'cemetery', 'golf_course', 'nature_reserve', 'national_park', 'protected'}
     G['park'] = [p for r, g in use if r['class'] in green for p in polys(g, 20)] + [p for r, g in land if r['subtype'] in ('forest', 'grass', 'shrub', 'wetland') for p in polys(g, 20)]
     G['pitch'] = [p for r, g in use if r['class'] in ('pitch', 'track') for p in polys(g, 60)]
-    G['trees_g'] = [g for r, g in land if r['class'] == 'tree' and g.geom_type == 'Point']
+    G['canopy'], G['colour'], tall = Raster('canopy.tif'), Raster('colour.tif'), Raster('heights.tif')
 
     # --- streets -------------------------------------------------------------------------------------------------
     names, name_id = [''], {}
@@ -552,7 +631,7 @@ def main():
     big_roads = STRtree([r[0] for r in G['roads'] if r[1] in ('primary', 'secondary', 'trunk')])
     glass = {'commercial', 'office', 'hotel'}
     civic = {'school', 'university', 'college', 'hospital', 'church', 'temple', 'mosque', 'public', 'library', 'post_office', 'government', 'train_station'}
-    known = 0
+    known = measured = 0
     for r, g in build:
         for p in polys(g, 8):
             c = p.centroid
@@ -565,6 +644,8 @@ def main():
                 floors, known = r['num_floors'], known + 1
             elif r['height']:
                 floors = max(1, round(r['height'] / 3.2))
+            elif (seen := measure(tall, p)) is not None:
+                floors, measured = max(1, round(seen / 3.15)), measured + 1
             elif a < 28:
                 floors = 1
             elif a < 70:
@@ -581,7 +662,7 @@ def main():
             at_work = [offices[j] for j in office_t.query(c, predicate='within')] if a > 260 else []
             if at_work and cls not in ('hospital', 'dormitory', 'apartments', 'parking', 'temple'):
                 kind = 3
-                if not r['num_floors']:
+                if not r['num_floors'] and floors < 3:
                     floors = max(3, at_work[0][1] + int(u * 5) - 2 - (3 if a < 700 else 0))
             elif cls in civic or a > 60 and (len(learned.query(c, predicate='within')) or len(office_t.query(c, predicate='within'))):
                 kind = 4
@@ -589,7 +670,7 @@ def main():
                 kind = 5
             elif cls in glass and a > 250 or (main and 380 < a < 2600 and u > .72):
                 kind = 3
-                floors = max(floors, 4) + (0 if r['num_floors'] else int(u * 10) - 5)
+                floors = max(floors, 3)
             elif a < 28:
                 kind = 6
             elif main and a > 40:
@@ -603,7 +684,7 @@ def main():
     G['campus'] = [o[0].buffer(-4) for o in offices]
     for k in ('water', 'sand', 'park', 'pitch', 'campus'):
         G[k + '_t'] = STRtree(G[k])
-    print('buildings', len(G['buildings']), 'with mapped floors', known)
+    print('buildings', len(G['buildings']), 'with mapped floors', known, 'measured from space', measured)
 
     # Shoreline: easternmost land for every 16 m of latitude (few enough points for a phone's texture limit).
     zs = np.arange(math.floor(z0 / 16) * 16 - 400, z1 + 400, 16.0)
@@ -627,6 +708,8 @@ def main():
             c, n = math.cos(s['angle']) * 65, math.sin(s['angle']) * 65
             G['viaduct'].append(LineString([(s['x'] - c, s['z'] - n), (s['x'] + c, s['z'] + n)]).buffer(10, cap_style='flat'))
     G['viaduct_t'] = STRtree(G['viaduct'])
+    G['viaduct_u'] = unary_union([g.buffer(1.5) for g in G['viaduct']])
+    shapely.prepare(G['viaduct_u'])
 
     # --- tiles, four by four to a file ------------------------------------------------------------------------------
     keys = [(tx, tz) for tz in range(math.floor(z0 / TILE), math.ceil(z1 / TILE)) for tx in range(math.floor(x0 / TILE), math.ceil(x1 / TILE))]
@@ -651,6 +734,14 @@ def main():
         size += len(data)
         open(os.path.join(OUT, f't_{px}_{pz}.bin'), 'wb').write(data)
     print('packs', len(packs), 'MB', round(size / 1e6, 2))
+
+    # --- the colour of the ground from space, laid over the whole map ----------------------------------------------------
+    from PIL import Image
+    px = 16
+    W, H = int((x1 - x0) / px), int((z1 - z0) / px)
+    X, Z = np.meshgrid(x0 + (np.arange(W) + .5) * px, z0 + (np.arange(H) + .5) * px)
+    c = np.stack([G['colour'].at(X.ravel(), Z.ravel() + d)[:3] for d in (-4, 4)]).mean(0)
+    Image.fromarray(paint(c).T.reshape(H, W, 3).astype(np.uint8)).save(os.path.join(OUT, 'ground.webp'), quality=82, method=6)
 
     # --- shop names: each on the street wall of the building it is in ----------------------------------------------------
     fronts = STRtree([b[0] for b in G['buildings']])

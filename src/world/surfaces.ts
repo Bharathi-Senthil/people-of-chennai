@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { night } from '../core/night';
 
 /**
  * Scanned surfaces (CC0, see CREDITS.md), laid over the procedural geometry in world space.
@@ -60,8 +61,10 @@ export interface SurfaceOptions {
   breakup?: boolean;
   /** Cuts the scan into square tiles of this many metres, each a little different. */
   slabs?: number;
-  /** Vertex colour only where the map's alpha (paint mask) says wall; windows stay smooth. */
-  masked?: boolean;
+  /** Facades: a texture array of wall types. Its alpha is a paint mask (wall takes the vertex colour, windows keep theirs); the vertex alpha picks the layer. */
+  styles?: THREE.DataArrayTexture;
+  /** 0..1: how much of the satellite's ground colour shows. */
+  earth?: number;
 }
 
 const NOISE = /* glsl */ `
@@ -74,24 +77,39 @@ const NOISE = /* glsl */ `
 
 /** Lays a scanned surface over a material whose geometry is in world space. */
 export function surfaced<T extends THREE.MeshStandardMaterial>(mat: T, s: Surfaces, name: SurfaceName, o: SurfaceOptions): T {
-  const { tile, grain = 0.8, bump = 1, grime = 0, breakup = false, masked = false, slabs = 0 } = o;
+  const { tile, grain = 0.8, bump = 1, grime = 0, breakup = false, slabs = 0, styles, earth = 0 } = o;
+  const masked = !!styles;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.sColor = { value: s.color[name] };
     shader.uniforms.sRelief = { value: s.relief[name] };
+    if (styles) shader.uniforms.sStyles = { value: styles };
+    Object.assign(shader.uniforms, { uLit: night.lit, uLamps: night.lamps, uWet: night.wet, uLampMap: night.lampMap, uLampAt: night.lampAt, uEarth: night.earth, uEarthAt: night.earthAt });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 sP;\nvarying vec3 sN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nsP = position;\nsN = normal;');
+      .replace('#include <common>', `#include <common>\nvarying vec3 sP;\nvarying vec3 sN;${masked ? '\nvarying vec2 sFace;' : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nsP = position;\nsN = normal;${masked ? '\nsFace = uv;' : ''}`);
     const f = (n: number) => n.toFixed(4);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 sP;\nvarying vec3 sN;\nuniform sampler2D sColor;\nuniform sampler2D sRelief;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 sP;\nvarying vec3 sN;\nuniform sampler2D sColor;\nuniform sampler2D sRelief;\n${masked ? 'varying vec2 sFace;\nuniform mediump sampler2DArray sStyles;\n' : ''}uniform float uLit, uLamps, uWet;\nuniform sampler2D uLampMap, uEarth;\nuniform vec3 uLampAt;\nuniform vec4 uEarthAt;\nvec3 sGlow = vec3(0.0);\nfloat sWet = 0.0;\n${NOISE}`)
       .replace(masked ? '#include <color_fragment>' : '\u0000', '')
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
         float sMask = 1.0;
         ${masked
-          ? `vec4 texel = texture2D(map, vMapUv);
+          ? `#ifdef USE_COLOR_ALPHA
+               float kind = floor(vColor.a * 255.0 + 0.5);
+             #else
+               float kind = 0.0;
+             #endif
+             vec4 texel = texture(sStyles, vec3(sFace, kind));
              sMask = texel.a;
+             // After dark some rooms have a light on: warm bulbs, white tubes, the odd blue television.
+             vec2 room = floor(vec2(sFace.x * 4.0, sFace.y));
+             float pick = sHash(room * 0.71 + 2.3);
+             float on = step(1.0 - uLit, pick) * (1.0 - smoothstep(0.35, 0.65, sMask));
+             float tint = sHash(room * 1.3 + 7.9);
+             vec3 bulb = tint < 0.5 ? vec3(1.0, 0.66, 0.32) : tint < 0.92 ? vec3(0.86, 0.94, 1.0) : vec3(0.42, 0.58, 1.0);
+             sGlow += on * bulb * (0.35 + 0.75 * sHash(room + 11.0)) * (0.35 + texel.rgb * 1.6);
              diffuseColor.rgb *= texel.rgb * mix(vec3(1.0), vColor.rgb, sMask);`
           : '#include <map_fragment>'}
         vec3 sA = abs(sN);
@@ -116,6 +134,13 @@ export function surfaced<T extends THREE.MeshStandardMaterial>(mat: T, s: Surfac
              sR = mix(sR, texture2D(sRelief, sUV2).rgb, sK * 0.6);
              sC *= 0.86 + 0.28 * sNoise(sM * 0.11 + 7.0);`
           : ''}
+        ${earth
+          ? `{
+               // The land's own colour from above; the scan keeps the grain.
+               vec3 land = texture2D(uEarth, (sP.xz - uEarthAt.xy) / uEarthAt.zw).rgb * 1.55 + 0.05;
+               diffuseColor.rgb = mix(diffuseColor.rgb, land, ${f(earth)});
+             }`
+          : ''}
         diffuseColor.rgb *= mix(vec3(1.0), sC, ${f(grain)} * mix(0.15, 1.0, sMask));
         ${slabs
           ? `vec2 sF = fract(sM / ${f(slabs)});
@@ -136,18 +161,40 @@ export function surfaced<T extends THREE.MeshStandardMaterial>(mat: T, s: Surfac
              } else {
                diffuseColor.rgb *= 1.0 - ${f(grime)} * 0.35 * sNoise(sM * 0.7);
              }`
-          : ''}`,
+          : ''}
+        // Rain darkens everything and lies in the hollows of level ground.
+        if (uWet > 0.0) {
+          float level = smoothstep(0.7, 0.95, sN.y / max(length(sN), 1e-4));
+          float pool = smoothstep(0.42, 0.62, sNoise(sP.xz * 0.21) * 0.7 + sNoise(sP.xz * 0.9) * 0.3);
+          sWet = uWet * level * (0.45 + 0.55 * pool) * step(sP.y, 1.0);
+          diffuseColor.rgb *= 1.0 - uWet * mix(0.22, 0.48, level) * sMask;
+        }
+        if (uLamps > 0.0) {
+          vec2 q = (sP.xz - uLampAt.xy) / uLampAt.z;
+          if (all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0)))) {
+            float pool = texture2D(uLampMap, q).r * exp(-max(sP.y, 0.0) * 0.16);
+            sGlow += diffuseColor.rgb * vec3(1.0, 0.74, 0.44) * pool * uLamps * 0.7;
+            if (sWet > 0.01) {
+              // Long reflections of the lamps on wet asphalt.
+              vec2 away = normalize(sP.xz - cameraPosition.xz) / uLampAt.z;
+              float streak = 0.0;
+              for (int i = 1; i <= 5; i++) streak += pow(texture2D(uLampMap, q + away * float(i) * 3.2).r, 2.0);
+              sGlow += vec3(1.0, 0.8, 0.52) * streak * 0.075 * sWet * uLamps;
+            }
+          }
+        }`,
       )
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, clamp(sR.b * 1.05, 0.05, 1.0), 0.7 * sMask);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, clamp(sR.b * 1.05, 0.05, 1.0), 0.7 * sMask);\nroughnessFactor = mix(roughnessFactor, 0.07, sWet);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += sGlow;')
       .replace(
         '#include <normal_fragment_maps>',
         /* glsl */ `#include <normal_fragment_maps>
         {
-          vec2 sD = (sR.xy * 2.0 - 1.0) * ${f(bump)} * sMask;
+          vec2 sD = (sR.xy * 2.0 - 1.0) * ${f(bump)} * sMask * (1.0 - 0.85 * sWet);
           normal = normalize(normal + (viewMatrix * vec4(sT * sD.x + sB * sD.y, 0.0)).xyz);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `surface-${name}-${JSON.stringify(o)}`;
+  mat.customProgramCacheKey = () => `surface-${name}-${JSON.stringify({ ...o, styles: masked })}`;
   return mat;
 }

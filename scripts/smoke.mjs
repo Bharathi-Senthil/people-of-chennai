@@ -103,6 +103,22 @@ try {
   await page.keyboard.press('KeyC');
   check(!(await poc()).sky, 'C goes up to the sky view and back');
 
+  // Night, rain and back, from the time and weather panel.
+  await page.keyboard.press('KeyT');
+  check(await page.locator('#day').isVisible(), 'T opens time and weather');
+  const noon = (await poc()).lamps;
+  await page.click('#day [data-hour="20.5"]');
+  await page.click('#day [data-sky="rain"]');
+  await page.waitForFunction(() => window.__poc().lamps > 0.9 && window.__poc().weather === 'rain', null, { timeout: 15_000 });
+  await sleep(4000);
+  await page.screenshot({ path: join(out, '03-night-rain.png') });
+  check(noon < 0.1, 'lamps are off by day and on at night');
+  await page.click('#day [data-hour="12"]');
+  await page.click('#day [data-sky="clear"]');
+  await page.waitForFunction(() => window.__poc().lamps < 0.1 && window.__poc().weather === 'clear', null, { timeout: 40_000 });
+  await page.keyboard.press('KeyT');
+  check(await page.locator('#day').isHidden(), 'and T closes it');
+
   // Stand beside whatever is nearest on the road, take it, drive it, and get out.
   await page.evaluate(() => window.__poc('beside'));
   await page.keyboard.press('KeyF');
@@ -256,6 +272,13 @@ try {
   await sleep(1500);
   await mob.screenshot({ path: join(out, '05-phone-style.png') });
   await mob.locator('#style .close').tap();
+
+  await mob.locator('#day-btn').tap();
+  await mob.locator('#day [data-hour="17.6"]').tap();
+  check(/5:36 pm/.test(await mob.locator('#day output').innerText()), 'phone: time and weather panel sets the hour');
+  await sleep(1500);
+  await mob.screenshot({ path: join(out, '05-phone-sunset.png') });
+  await mob.locator('#day .close').tap();
 
   // Walk up to someone via the directory, close the card, then tap the prompt to meet again.
   await mob.locator('#met').tap();

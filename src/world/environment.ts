@@ -1,74 +1,5 @@
 import * as THREE from 'three';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import { COLORS } from '../config';
 import type { MapMeta } from './geo';
-
-/** Direction towards the sun: mid-morning over the Bay of Bengal. */
-export const SUN_OFFSET = new THREE.Vector3(70, 86, 35);
-/** Where the sun sits in the sky photo, as a fraction of its width. */
-const SKY_SUN_U = 0.595;
-
-/** Photographic sky dome (CC0, Poly Haven), turned so its sun is where our light comes from. */
-export function createSky(texture: THREE.Texture): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      map: { value: texture },
-      haze: { value: new THREE.Color(COLORS.fog) },
-      turn: { value: SKY_SUN_U - Math.atan2(SUN_OFFSET.z, SUN_OFFSET.x) / (Math.PI * 2) },
-      sun: { value: SUN_OFFSET.clone().normalize() },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D map;
-      uniform vec3 haze;
-      uniform vec3 sun;
-      uniform float turn;
-      varying vec3 vDir;
-      void main() {
-        vec3 d = normalize(vDir);
-        float u = atan(d.z, d.x) / 6.2831853 + turn;
-        // The photo covers the zenith (v=1) to just under the horizon.
-        float el = asin(clamp(d.y, -1.0, 1.0)) / 3.14159265;
-        float v = (el + 0.015625) / 0.515625;
-        // Gradients would jump where atan wraps around; the texture has no mips, so level 0 is fine.
-        vec3 c = textureLod(map, vec2(u, max(v, 0.002)), 0.0).rgb * 1.25;
-        float low = exp(-max(d.y, 0.0) * 9.0);
-        c = mix(c, haze, low * 0.85);
-        float s = max(dot(d, sun), 0.0);
-        c += vec3(1.0, 0.9, 0.7) * (pow(s, 900.0) * 14.0 + pow(s, 24.0) * 0.18);
-        gl_FragColor = vec4(c, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 16), mat);
-  sky.name = 'sky';
-  sky.frustumCulled = false;
-  sky.renderOrder = -1;
-  return sky;
-}
-
-/** Image-based light from the same sky, for every material in the scene. */
-export async function skyLight(renderer: THREE.WebGLRenderer): Promise<THREE.Texture> {
-  const hdr = await new HDRLoader().loadAsync(`${import.meta.env.BASE_URL}textures/sky-env.hdr`);
-  hdr.mapping = THREE.EquirectangularReflectionMapping;
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromEquirectangular(hdr).texture;
-  hdr.dispose();
-  pmrem.dispose();
-  return env;
-}
-
-/** Turn of the light map that puts its sun where SUN_OFFSET points (three.js samples u from atan(z, x) / 2pi + 0.5). */
-export const SKY_TURN = Math.PI * 2 * (SKY_SUN_U - 0.5) - Math.atan2(SUN_OFFSET.z, SUN_OFFSET.x);
 
 /**
  * Coastal haze: thickens smoothly with distance instead of three's straight ramp, so buildings
@@ -89,21 +20,27 @@ export function createLights(scene: THREE.Scene, mapSize = 2048) {
   s.left = s.bottom = -70;
   s.right = s.top = 70;
   s.near = 1;
-  s.far = 260;
+  s.far = 420;
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.05;
   scene.add(sun, sun.target);
-  /** Offset of the sun from whatever it is centred on: morning sun over the Bay of Bengal. */
-  const offset = SUN_OFFSET;
   // The shadow camera follows the player. Moving it by fractions of a shadow-map texel
   // makes every shadow edge crawl ("shadow swimming"), so snap it to the texel grid
   // in the light's own frame.
   const texel = (s.right - s.left) / sun.shadow.mapSize.x;
-  const lightToWorld = new THREE.Matrix4().lookAt(offset, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
-  const worldToLight = lightToWorld.clone().invert();
+  const offset = new THREE.Vector3(0, 1, 0);
+  const lightToWorld = new THREE.Matrix4();
+  const worldToLight = new THREE.Matrix4();
   const snapped = new THREE.Vector3();
   return {
     sun,
+    /** Points the light. Small changes wait, so that shadows step now and then instead of crawling. */
+    aim(towards: THREE.Vector3) {
+      if (offset.dot(towards) > 190 * 0.99999 && offset.y !== 1) return;
+      offset.copy(towards).multiplyScalar(190);
+      lightToWorld.lookAt(offset, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+      worldToLight.copy(lightToWorld).invert();
+    },
     follow(target: THREE.Vector3) {
       snapped.copy(target).applyMatrix4(worldToLight);
       snapped.x = Math.round(snapped.x / texel) * texel;

@@ -41,6 +41,9 @@ stations **F** at the entrance takes the next train.
 
 **Sky view:** **C** (or the paper plane) rises above the city; the same keys fly, **F** lands.
 
+**Time and weather:** **T** (or the sun button). Any hour of the day with the sun where it really stands over Chennai; clear,
+haze, rain, storm, or the live weather.
+
 **Map:** **M** (or tap the small map) opens the city map. Click anywhere for directions by
 road, pick a famous place, IT park or metro station to go straight there, or a person to visit them. Metro lines being
 built are dashed.
@@ -58,7 +61,7 @@ zoom, **tap** the ground to walk there or a person to meet them, and tap the
 Plain [Three.js](https://threejs.org) + TypeScript + Vite. `public/map/` holds the city as compact tiles (38 MB in all;
 a visitor downloads only what is near). As you move, a web worker turns tiles into geometry: painted walls and roofs out
 to about 1.2 km, and shops, balconies, sunshades, water tanks, kerbs, markings, lamps and trees within about 200 m.
-Heights are mostly missing from the map, so they are estimated; facades are invented. Shop names come from OpenStreetMap where they are
+Building heights, trees and the colour of roofs and ground are read from satellite data (`scripts/map/satellite.py`); facades are invented, in the styles and paints one sees on Chennai streets. Shop names come from OpenStreetMap where they are
 mapped (4,800 of them); other shops only show their trade.
 
 Window, sign and railing textures are painted on canvases at load; walls, roads, sand, grass, bark and leaves
@@ -109,11 +112,12 @@ src/
 ### Rebuilding the map
 
 ```bash
-pip install overturemaps pyarrow shapely numpy mapbox_earcut
+pip install overturemaps pyarrow shapely numpy mapbox_earcut rasterio pillow
 for t in building segment water land land_use infrastructure; do
   overturemaps download --bbox=80.020,12.790,80.300,13.200 -f geoparquet --type=$t -o data/$t.parquet
 done
 python scripts/map/extract-osm.py tamil_nadu-latest.osm.pbf data   # shop names and bus stops
+python scripts/map/satellite.py data heights && python scripts/map/satellite.py data trees && python scripts/map/satellite.py data colour
 python scripts/map/build-map.py data public/map
 ```
 

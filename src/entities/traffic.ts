@@ -3,6 +3,7 @@ import { Rng } from '../core/rng';
 import { MeshBuilder, limb, loft } from '../world/builder';
 import type { Materials } from '../world/materials';
 import type { Signals } from '../world/signals';
+import { night } from '../core/night';
 import type { BusStop, BusStops } from '../world/busstops';
 import { Road, type Streets } from '../world/streets';
 import { terrain } from '../world/terrain';
@@ -72,6 +73,10 @@ export interface Vehicle {
   halt?: boolean;
   /** The viewer is riding in it. */
   boarded?: boolean;
+  /** Left at the roadside by someone who lives here; anyone may borrow it. */
+  parked?: boolean;
+  /** Someone is at the wheel though it is out of the traffic. */
+  driven?: boolean;
 }
 
 /** Someone or something on the road that drivers must not hit. */
@@ -97,12 +102,15 @@ export class Traffic {
   /** Junctions being crossed: node -> who, and from which edge. */
   private busy = new Map<number, { v: Vehicle; d: number }>();
   private eye = { x: 0, z: 0 };
+  /** Tells whether a spot beside the road is free of walls. */
+  spare?: (x: number, z: number, r: number) => boolean;
+  private beams: THREE.InstancedMesh;
 
   constructor(seed: number, readonly materials: Materials, lib: HumanLibrary, private signals: Signals, private streets: Streets, density = 1) {
     this.rng = new Rng(seed);
     this.group.name = 'traffic';
     const n = (k: number) => Math.max(1, Math.round(k * density));
-    const counts: Array<[Kind, number]> = [['auto', n(15)], ['scooter', n(19)], ['hatch', n(11)], ['car', n(9)], ['bus', n(4)]];
+    const counts: Array<[Kind, number]> = [['auto', n(15)], ['scooter', n(19) + n(16)], ['hatch', n(11) + n(6)], ['car', n(9) + n(5)], ['bus', n(4)]];
     counts.push(['scooty', 1]);
     for (const [kind, count] of counts) {
       const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : kind === 'bus' || kind === 'scooty' ? [] : [MOTORISTS];
@@ -117,6 +125,25 @@ export class Traffic {
       }
     }
     this.scooty = this.vehicles[this.vehicles.length - 1];
+    // Those standing at the kerb: every third scooter and every second car or so.
+    for (const v of this.vehicles) if ((v.kind === 'scooter' && v.index >= n(19)) || (v.kind === 'hatch' && v.index >= n(11)) || (v.kind === 'car' && v.index >= n(9))) v.parked = true;
+    // Headlamps on the road: one soft patch of light in front of each vehicle.
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const g = c.getContext('2d')!;
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x += 2) {
+      const t = y / 127;
+      const half = 5 + t * 17;
+      const a = Math.max(0, 1 - Math.abs(x + 1 - 32) / half) ** 1.4 * Math.min(1, t * 9) * (1 - t) ** 1.5;
+      g.fillStyle = `rgba(255,244,220,${a})`;
+      g.fillRect(x, 127 - y, 2, 1);
+    }
+    const beam = new THREE.PlaneGeometry(7, 17).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0.075, 8.6);
+    this.beams = new THREE.InstancedMesh(beam, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), 100);
+    this.beams.frustumCulled = false;
+    this.beams.count = 0;
+    this.group.add(this.beams);
     this.scooty.own = true;
     this.park(0, 0, 0);
   }
@@ -135,6 +162,7 @@ export class Traffic {
     this.busy.clear();
     for (const v of this.vehicles) {
       if (v.own) continue;
+      v.driven = false;
       v.free = undefined;
       this.fleet(v).empty.delete(v.index);
       v.d = -1;
@@ -142,8 +170,39 @@ export class Traffic {
     this.sort();
     for (const v of this.vehicles) {
       if (v.own) continue;
+      if (v.parked) {
+        this.leave(v, 6);
+        continue;
+      }
       this.spawn(v, 22);
       v.grown = 1;
+    }
+  }
+
+  /** Parks one of the locals' vehicles beside a street nearby, off the carriageway. */
+  private leave(v: Vehicle, near: number) {
+    const s = this.streets;
+    const { x, z } = this.eye;
+    const p = { x: 0, z: 0, dx: 0, dz: 0 };
+    const list = [...s.within(x - 95, z - 95, x + 95, z + 95)].filter((e) => s.cls[e] >= Road.Secondary && s.cls[e] <= Road.Living && s.length[e] > 8);
+    const bike = v.kind === 'scooter';
+    v.d = -1;
+    this.fleet(v).empty.add(v.index);
+    v.free = { x: 1e6, y: 0, z: 1e6, heading: 0, steer: bike ? 0.35 : 0, roll: bike ? 0.11 : 0, pitch: 0 };
+    for (let k = 0; k < 14 && list.length; k++) {
+      const e = this.rng.pick(list);
+      const side = this.rng.chance(0.5) ? 1 : -1;
+      s.sample(e * 2, this.rng.range(0.1, 0.9) * s.length[e], p);
+      // Scooters stand nose out in a row, cars along the edge.
+      const off = (s.width[e] / 2 + (bike ? 1.15 : 1.05)) * side;
+      const [a, b] = [p.x + p.dz * off, p.z - p.dx * off];
+      const d = Math.hypot(a - x, b - z);
+      if (d < near || d > 105 || !terrain.open(a, b) || !this.spare?.(a, b, bike ? 0.95 : 1.9)) continue;
+      if (this.vehicles.some((o) => o !== v && o.free && Math.hypot(o.free.x - a, o.free.z - b) < (bike && o.kind === 'scooter' ? 0.95 : 4.2))) continue;
+      const along = Math.atan2(p.dx, p.dz);
+      v.free = { x: a, y: terrain.height(a, b), z: b, heading: bike ? along - side * (Math.PI / 2) + this.rng.range(-0.25, 0.25) : along + (side < 0 ? Math.PI : 0) + this.rng.range(-0.03, 0.03), steer: bike ? 0.35 : 0, roll: bike ? 0.11 : 0, pitch: 0 };
+      v.v = 0;
+      return;
     }
   }
 
@@ -492,6 +551,10 @@ export class Traffic {
     this.eye = { x: at.x, z: at.z };
     if (camera) this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const f of this.fleets.values()) f.begin();
+    this.beams.count = 0;
+    const dark = night.lamps.value;
+    this.beams.visible = dark > 0.05;
+    (this.beams.material as THREE.MeshBasicMaterial).color.setScalar(dark * 0.2);
     this.sort();
     const st = this.streets;
     if (dt > 0) {
@@ -560,6 +623,7 @@ export class Traffic {
     for (const f of this.fleets.values()) f.endNear();
     for (const v of this.vehicles) if (!near(v)) this.draw(v, camera);
     for (const f of this.fleets.values()) f.commit();
+    this.beams.instanceMatrix.needsUpdate = true;
   }
 
   private spot = { x: 0, z: 0, heading: 0 };
@@ -616,6 +680,10 @@ export class Traffic {
   /** Vehicles left behind go back to work once you are far away. */
   reclaim(pos: { x: number; z: number }, except: Vehicle | null) {
     for (const v of this.vehicles) {
+      if (v.parked && v !== except && v.free && !v.driven) {
+        if (Math.hypot(v.free.x - pos.x, v.free.z - pos.z) > 125) this.leave(v, 45);
+        continue;
+      }
       if (!v.free || v.own || v === except || Math.hypot(v.free.x - pos.x, v.free.z - pos.z) < 140) continue;
       v.free = undefined;
       v.d = -1;
@@ -628,7 +696,7 @@ export class Traffic {
   strays(): Obstacle[] {
     const list: Obstacle[] = [];
     for (const v of this.vehicles) {
-      if (!v.free) continue;
+      if (!v.free || (v.parked && !v.driven)) continue;
       const h = this.fleet(v).length / 2 - 0.4;
       for (const k of h > 2.5 ? [-1, -0.33, 0.33, 1] : h > 1 ? [-1, 0, 1] : [0]) list.push({ x: v.free.x + Math.sin(v.free.heading) * h * k, z: v.free.z + Math.cos(v.free.heading) * h * k });
     }
@@ -644,6 +712,7 @@ export class Traffic {
       this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, f.heading, v.kind === 'scooter' || v.own ? f.roll : 0, 'YXZ')), this.one);
       this.body.compose(this.p, this.qt.setFromEuler(this.e.set(f.pitch, f.heading, f.roll, 'YXZ')), this.one);
       this.fleet(v).add(v.index, this.base, this.body, v.spin, f.steer);
+      if (v.driven) this.shine(v);
       return;
     }
     if (v.d < 0) return;
@@ -658,6 +727,15 @@ export class Traffic {
     this.p.y += bounce;
     this.body.compose(this.p, this.qt.setFromEuler(this.e.set(v.pitch, v.heading, lean + Math.sin(v.spin * 0.9 + v.phase) * 0.006 * shake, 'YXZ')), this.one);
     this.fleet(v).add(v.index, this.base, this.body, v.spin, v.steer);
+    this.shine(v);
+  }
+
+  private ahead2 = new THREE.Matrix4();
+  /** Light of its headlamps on the road. */
+  private shine(v: Vehicle) {
+    if (!this.beams.visible || this.beams.count >= 100) return;
+    this.ahead2.makeTranslation(0, 0, this.length(v) / 2 - 0.6);
+    this.beams.setMatrixAt(this.beams.count++, this.ahead2.premultiply(this.base));
   }
 
   /** Pushes a walker, cyclist or another vehicle's bumper out of vehicles. Returns how deep it was. */

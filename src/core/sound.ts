@@ -34,6 +34,10 @@ export interface Around {
   temple: number;
   /** 0..1: trees and few cars. */
   quiet: number;
+  /** 0..1. */
+  rain: number;
+  /** 0..1: insects after dark. */
+  crickets: number;
 }
 
 interface Passing {
@@ -53,6 +57,8 @@ export class Sound {
   private wind?: GainNode;
   private sea?: GainNode;
   private rail?: GainNode;
+  private rainOn?: GainNode;
+  private hush?: GainNode;
   private passing: Passing[] = [];
   private nextWave = 0;
   private nextBird = 4;
@@ -89,6 +95,9 @@ export class Sound {
     for (let i = 0; i < n; i++) d[i] = i < fade ? raw[i] * Math.sqrt(i / fade) + raw[n + i] * Math.sqrt(1 - i / fade) : raw[i];
     this.wind = this.bed(700, 0.4).gain;
     this.rail = this.bed(240, 0.6).gain;
+    this.rainOn = this.bed(1900, 0.35).gain;
+    // Crickets: a thin high shimmer.
+    this.hush = this.bed(4600, 9).gain;
     this.sea = ctx.createGain();
     this.sea.gain.value = 0;
     this.sea.connect(this.out);
@@ -154,6 +163,8 @@ export class Sound {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.wind!.gain.setTargetAtTime(Math.min(1, a.speed / 18) ** 1.8 * 0.4, t, 0.3);
+    this.rainOn!.gain.setTargetAtTime(a.rain ** 1.3 * 1.1, t, 0.6);
+    this.hush!.gain.setTargetAtTime(a.crickets * a.quiet * 0.05 + a.crickets * 0.012, t, 1.2);
     // Waves break one at a time, never on a beat.
     this.sea!.gain.setTargetAtTime(a.sea * 0.9, t, 0.8);
     if (a.sea > 0.03 && (this.nextWave -= dt) < 0) {
@@ -338,6 +349,13 @@ export class Sound {
     if (kind === 'auto') for (const at of [0, 0.2]) this.tone([392, 396, 784], at, 0.14, 'square', 0.09 * k);
     else if (kind === 'bus') this.tone([233, 277, 311], 0, 0.7, 'sawtooth', 0.11 * k);
     else this.tone(kind === 'car' ? [415, 523] : [494, 622], 0, 0.32, 'square', 0.07 * k);
+  }
+
+  /** near: 0..1. */
+  thunderclap(near: number) {
+    if (!this.ctx) return;
+    this.puff(150 + near * 120, 0.5, 0.05 + (1 - near) * 0.3, 2.5 + Math.random() * 2.5, 1.1 + near * 0.9);
+    this.puff(70, 0.7, 0.4, 4.5, 1.6);
   }
 
   /** Bump: 0..1. */

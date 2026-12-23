@@ -6,7 +6,7 @@ Needs numpy, Pillow and bpy (used only to read the .hdr). Sources and licences: 
   <name>.webp    colour, levelled so its average is mid grey: vertex colours set the hue in the app
   <name>-n.webp  normal x, normal y, roughness
   leaves.webp    a spray of scanned leaves with alpha
-  sky.webp       upper half of the sky; sky-env.hdr  small sun-less copy for image-based light
+  sky.webp       upper half of the sky; the app takes cloud shapes from it
 """
 import glob
 import os
@@ -118,17 +118,6 @@ def sky():
     print(f'sun at azimuth u={x / w:.4f} elevation={90 - y / h * 180:.1f} deg; median sky {np.median(lum[:h // 2]):.3f}')
     # Visible dome: filmic-ish shoulder keeps cloud detail; the app draws it unlit.
     top = a[:h // 2 + h // 64]
-    # The sun itself comes from the directional light, so cap it in the lighting copy.
-    env = np.minimum(a, 6.0)
-    env = env.reshape(128, h // 128, 256, w // 256, 3).mean((1, 3))
-    env = env * .5 + env.mean(-1, keepdims=True) * .5  # open shade looks neutral to the eye, not blue
-    env[66:] = np.array([.40, .345, .27])  # sunlit streets bounce warm light up, not the scan's mirrored sky
-    m = np.maximum(env.max(-1), 1e-9)
-    f, e = np.frexp(m)
-    rgbe = np.dstack([env * (f * 256 / m)[..., None], (e + 128)[..., None]]).clip(0, 255).astype(np.uint8)
-    with open(os.path.join(OUT, 'sky-env.hdr'), 'wb') as fh:
-        fh.write(b'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 128 +X 256\n')
-        fh.write(rgbe.tobytes())
     t = np.clip(top * .92, 0, None)
     t = t * (1 + t / 9) / (1 + t * .55)
     img = Image.fromarray((np.clip(to_srgb(t), 0, 1) * 255).astype(np.uint8))

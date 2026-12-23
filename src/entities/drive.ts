@@ -70,6 +70,7 @@ export class Drive {
   ) {
     this.h = HANDLING[vehicle.kind];
     this.pose = traffic.take(vehicle);
+    vehicle.driven = true;
     this.vx = Math.sin(this.pose.heading) * vehicle.v;
     this.vz = Math.cos(this.pose.heading) * vehicle.v;
     this.carrier.rotation.order = 'YXZ';
@@ -254,6 +255,7 @@ export class Drive {
     this.driver.bone('head').scale.setScalar(1);
     this.driver.bone('neck_01').scale.setScalar(1);
     this.vehicle.v = 0;
+    this.vehicle.driven = false;
     p.steer *= 0.4;
     p.roll = this.twoWheels ? 0.1 : 0;
     p.pitch = 0;
