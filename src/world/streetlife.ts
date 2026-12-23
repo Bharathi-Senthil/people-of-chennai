@@ -45,7 +45,7 @@ const MAKE: Array<(b: MeshBuilder, r: Rng) => void> = [
   // EB pole: square concrete, two steel cross-arms with pin insulators, a fuse box, a bent bracket lamp left from older days.
   (b) => {
     const post = new THREE.CylinderGeometry(0.105, 0.17, 8.4, 4).rotateY(Math.PI / 4).translate(0, 4.2, 0);
-    b.add(post, '#a7a196', 'concrete', undefined, [0.75, 1]);
+    b.add(post, '#99938a', 'smooth', undefined, [0.75, 1]);
     for (const [y, w] of [[7.95, 1.5], [7.35, 1.1]]) {
       b.add(boxAt(0.07, 0.07, w, 0, y, 0), '#5a5d5f', 'metal');
       for (const k of [-0.46, 0, 0.46]) b.add(cylAt(0.018, 0.045, 0.13, 0, y + 0.07, w * k, 7), '#e7e2d5', 'smooth');
@@ -55,7 +55,7 @@ const MAKE: Array<(b: MeshBuilder, r: Rng) => void> = [
   },
   // Pole-mounted transformer behind its danger board.
   (b) => {
-    for (const x of [-1, 1]) b.add(new THREE.CylinderGeometry(0.12, 0.18, 9, 4).rotateY(Math.PI / 4).translate(x, 4.5, 0), '#a7a196', 'concrete', undefined, [0.75, 1]);
+    for (const x of [-1, 1]) b.add(new THREE.CylinderGeometry(0.12, 0.18, 9, 4).rotateY(Math.PI / 4).translate(x, 4.5, 0), '#99938a', 'smooth', undefined, [0.75, 1]);
     b.add(boxAt(2.5, 0.12, 0.14, 0, 3.1, 0.2), '#55595c', 'metal').add(boxAt(2.5, 0.12, 0.14, 0, 3.1, -0.2), '#55595c', 'metal').add(boxAt(2.7, 0.08, 0.1, 0, 7.6, 0), '#55595c', 'metal').add(boxAt(2.7, 0.08, 0.1, 0, 8.5, 0), '#55595c', 'metal');
     b.add(boxAt(1.05, 1.05, 0.6, 0, 3.22, 0), '#6f7a78', 'metal').add(cylAt(0.13, 0.13, 0.75, 0, 4.42, -0.16, 10), '#6f7a78', 'metal');
     for (let i = 0; i < 9; i++) for (const z of [-0.42, 0.42]) b.add(boxAt(0.02, 0.8, 0.22, -0.44 + i * 0.11, 3.32, z), '#5f6a68', 'metal');

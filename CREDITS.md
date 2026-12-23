@@ -2,7 +2,7 @@
 
 | Asset | Author | Licence | Where |
 |---|---|---|---|
-| People, their motion, cows, goats and dogs ([Microsoft Rocketbox avatar library](https://github.com/microsoft/Microsoft-Rocketbox)) | Copyright (c) 2020 Microsoft | [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md), full text beside the models | `public/models/people/`, `public/models/animals/` |
+| People, their motion, cows, goats and dogs ([Microsoft Rocketbox avatar library](https://github.com/microsoft/Microsoft-Rocketbox)) | Copyright (c) 2020 Microsoft | [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md), full text beside the models | `public/models/people/`, `public/models/animals/`, `public/models/statues.json` (temple figures posed and simplified from its bodies) |
 | Asphalt015, Plaster001, Concrete012, Bark012, Grass001, Ground054 | [ambientCG](https://ambientcg.com) | CC0 1.0 | `public/textures/*.webp` |
 | Kloofendal 48d Partly Cloudy (Pure Sky) | [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | CC0 1.0 | `public/textures/sky.webp` |
 | Streets, buildings, water, parks, beach and coastline of central Chennai | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and [Overture Maps Foundation](https://overturemaps.org) (release 2026-12-16.0; some outlines from Google Open Buildings and Microsoft) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | `public/map/` |

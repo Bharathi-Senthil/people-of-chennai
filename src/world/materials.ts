@@ -6,6 +6,7 @@ export type MatKey =
   | 'flat'
   | 'smooth'
   | 'facade'
+  | 'statue'
   | 'canopy'
   | 'glass'
   | 'shop'
@@ -695,7 +696,7 @@ function stripeTexture() {
   return canvasTexture(64, (c, s) => {
     c.fillStyle = '#f7f1e6';
     c.fillRect(0, 0, s, s);
-    c.fillStyle = '#b8282e';
+    c.fillStyle = '#9c3a33';
     c.fillRect(0, 0, s / 2, s);
   });
 }
@@ -960,6 +961,7 @@ export function createMaterials(surfaces: Surfaces): Materials {
     tint: std({ vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false, roughness: 0.04, metalness: 0.3, envMapIntensity: 1.4 }),
     decals: std({ vertexColors: true, roughness: 0.5, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     ground: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'sand', { tile: 3.4, bump: 1.1, breakup: true, earth: 0.85 }),
+    statue: std({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide, envMapIntensity: 0.8 }),
     canopy: std({ vertexColors: true, roughness: 0.95, flatShading: true, envMapIntensity: 0.7 }),
     canal: std({ vertexColors: true, roughness: 0.08, metalness: 0.1, envMapIntensity: 1.1 }),
     court: surfaced(std({ vertexColors: true, roughness: 0.95 }), S, 'sand', { tile: 4, bump: 0.5, breakup: true }),

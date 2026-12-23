@@ -21,7 +21,7 @@ import { Animals } from './entities/animals';
 import { Traffic, type Vehicle } from './entities/traffic';
 import { Colliders } from './world/colliders';
 import { Geo, inflate, mapUrl, type Landmark } from './world/geo';
-import { FRONT, Landmarks } from './world/landmarks';
+import { FRONT, Landmarks, loadStatues } from './world/landmarks';
 import { Streets } from './world/streets';
 import { terrain } from './world/terrain';
 import { City, Ground } from './world/tiles';
@@ -248,7 +248,7 @@ export class App {
     const stages: Array<[string, (p: (f: number) => void) => void | Promise<void>]> = [
       ['Brewing the filter coffee…', async () => {
         const [geo, streets, stops] = await Promise.all([
-          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready,
+          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready, loadStatues(),
         ]);
         this.daylight.settle(this.scene);
         this.lights.aim(this.daylight.light);

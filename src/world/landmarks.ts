@@ -235,7 +235,7 @@ function stripes(s: Site, x1: number, z1: number, x2: number, z2: number, h: num
   const len = Math.hypot(x2 - x1, z2 - z1);
   const alongX = Math.abs(x2 - x1) > Math.abs(z2 - z1);
   const [w, d] = alongX ? [len + t, t] : [t, len - t];
-  s.add(tiledBoxAt(w, h, d, (x1 + x2) / 2, 0, (z1 + z2) / 2, 1.2, h), '#ffffff', 'stripes');
+  s.add(tiledBoxAt(w, h, d, (x1 + x2) / 2, 0, (z1 + z2) / 2, 1.2, h), '#d8d2c6', 'stripes', undefined, [0.72, 1]);
   s.box(w + 0.12, 0.2, d + 0.12, (x1 + x2) / 2, h, (z1 + z2) / 2, WHITE).solid(w, d, (x1 + x2) / 2, (z1 + z2) / 2, h);
 }
 
@@ -267,6 +267,45 @@ function figure(b: MeshBuilder | null, x: number, y: number, z: number, dir: num
 }
 
 
+/** Temple figures sculpted from real bodies (scripts/people/build_cast.py): corners one unit tall, each cloth, skin or gold. */
+interface Statue {
+  p: number[];
+  n: number[];
+  k: number[];
+}
+let statues: Statue[] = [];
+export async function loadStatues() {
+  statues = Object.values((await (await fetch(`${import.meta.env.BASE_URL}models/statues.json`)).json()) as Record<string, Statue>);
+}
+
+function deity(which: number, h: number, colors: [string, string, string], shade: number, mirrored = false) {
+  const s = statues[which % statues.length];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(s.p, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(s.n, 3));
+  const c = colors.map((v) => new THREE.Color(v));
+  const col = new Float32Array(s.k.length * 3);
+  for (let i = 0; i < s.k.length; i++) {
+    const a = c[s.k[i]];
+    // Soot gathers low and in the folds.
+    const q = shade * (0.72 + 0.28 * s.p[i * 3 + 1]) * (0.8 + 0.2 * Math.max(0, s.n[i * 3 + 2]));
+    col.set([a.r * q, a.g * q, a.b * q], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (mirrored) {
+    // The other way round; corners swap places so that faces still look outwards.
+    for (const name of ['position', 'normal', 'color']) {
+      const a = g.attributes[name].array;
+      for (let t = 0; t < a.length; t += 9) for (let i = 0; i < 3; i++) [a[t + 3 + i], a[t + 6 + i]] = [a[t + 6 + i], a[t + 3 + i]];
+      if (name !== 'color') for (let i = 0; i < a.length; i += 3) a[i] = -a[i];
+    }
+  }
+  return g.scale(h, h, h);
+}
+
+/** Enamel paint after a few monsoons. */
+const AGED = ['#a8523c', '#3f7a70', '#c39a4a', '#b9794f', '#6f8f63', '#93362f', '#456a86', '#d5cdb8', '#a86a78', '#5c7f94'];
+
 /**
  * A gopuram about 24.5 m tall at scale 1, its long side along local x and its gate along z: granite base with niches,
  * seven painted storeys crowded with figures, barrel-vault crown with golden finials.
@@ -275,8 +314,8 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
   const { rng } = s;
   const place = s.m.clone().multiply(new THREE.Matrix4().makeTranslation(x, 0, z)).multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2 + turn)).multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
   const b = {
-    add(g: THREE.BufferGeometry, c: THREE.ColorRepresentation, key: MatKey = 'flat', m?: THREE.Matrix4) {
-      s.b.add(g, c, key, m ? place.clone().multiply(m) : place);
+    add(g: THREE.BufferGeometry, c: THREE.ColorRepresentation | null, key: MatKey = 'flat', m?: THREE.Matrix4, shade?: [number, number]) {
+      s.b.add(g, c, key, m ? place.clone().multiply(m) : place, shade);
       return this;
     },
   } as unknown as MeshBuilder;
@@ -293,7 +332,7 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
     b.add(boxAt(gd + 0.3, 0.5, pylon + 0.3, gx, 0, pz), GRANITE_DARK, 'concrete');
   }
   b.add(boxAt(gd - 0.06, 1.2, gap + 0.1, gx, baseH - 1.2, cz), GRANITE_DARK, 'concrete'); // lintel over the gate
-  b.add(boxAt(gd + 0.4, 0.35, gw + 0.4, gx, baseH, cz), '#E9DFC9');
+  b.add(boxAt(gd + 0.4, 0.35, gw + 0.4, gx, baseH, cz), '#cfc6b0');
 
   // Pilasters and a string course give the granite base its rhythm.
   for (const s of [-1, 1]) {
@@ -316,21 +355,21 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
 
   let y = baseH + 0.35;
   const tiers = 7;
-  const P = COLORS.gopuram;
+  const P = AGED;
   for (let i = 0; i < tiers; i++) {
     // The outline curves in as it climbs, as Dravidian towers do.
     const k = (i / tiers) ** 0.9;
     const tw = THREE.MathUtils.lerp(gw - 0.6, 4.6, k);
     const td = THREE.MathUtils.lerp(gd - 0.4, 2.5, k);
     const th = THREE.MathUtils.lerp(2.45, 1.75, k);
-    const wall = ['#cfe0d2', '#e8d3b0', '#c5d6e4', '#ecc9b4', '#d7dfb8', '#e3c6cf', '#cbe0dd'][i];
+    const wall = ['#b9c0ae', '#c9b894', '#a9b6bd', '#c7a88f', '#b8b996', '#bda3a4', '#aebcb5'][i];
     const trim = P[i % P.length];
-    b.add(boxAt(td - 0.5, th, tw - 0.5, gx, y, cz), wall);
+    b.add(boxAt(td - 0.5, th, tw - 0.5, gx, y, cz), wall, 'flat', undefined, [1, 0.55]);
     // Mouldings: plinth, cornice (kapota) and a dentil row.
     b.add(boxAt(td + 0.12, 0.2, tw + 0.12, gx, y, cz), trim);
-    b.add(boxAt(td - 0.1, 0.1, tw - 0.1, gx, y + 0.2, cz), '#f3ead6');
+    b.add(boxAt(td - 0.1, 0.1, tw - 0.1, gx, y + 0.2, cz), '#cfc4a8');
     const top = y + th - 0.55;
-    b.add(boxAt(td + 0.05, 0.12, tw + 0.05, gx, top, cz), '#f3ead6');
+    b.add(boxAt(td + 0.05, 0.12, tw + 0.05, gx, top, cz), '#cfc4a8');
     b.add(boxAt(td + 0.34, 0.14, tw + 0.34, gx, top + 0.12, cz), trim);
     b.add(boxAt(td + 0.1, 0.1, tw + 0.1, gx, top + 0.26, cz), P[(i + 3) % P.length]);
     const place = (along: number, side: 0 | 1 | 2 | 3, out: number): [number, number, number, number] =>
@@ -338,7 +377,7 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
       side < 2 ? [gx + (side ? 1 : -1) * (td / 2 + out), cz + along, side ? 1 : -1, 0] : [gx + along, cz + (side === 3 ? 1 : -1) * (tw / 2 + out), 0, side === 3 ? 1 : -1];
     for (const side of [0, 1, 2, 3] as const) {
       const len = side < 2 ? tw : td;
-      const n = Math.max(3, Math.round(len / 0.78) | 1);
+      const n = Math.max(3, Math.round(len / 0.72) | 1);
       for (let j = 0; j < n; j++) {
         const at = -len / 2 + (j + 0.5) * (len / n);
         const [x, z, dx, dz] = place(at, side, -0.14);
@@ -347,17 +386,20 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
         const yaw = dx ? (dx > 0 ? Math.PI / 2 : -Math.PI / 2) : dz > 0 ? 0 : Math.PI;
         if (mid) {
           // Doorway through every storey, with guardians either side.
-          b.add(boxAt(0.62, th * 0.52, 0.3, x, y + 0.3, z, yaw), '#f3ead6');
+          b.add(boxAt(0.62, th * 0.52, 0.3, x, y + 0.3, z, yaw), '#cfc4a8');
           b.add(boxAt(0.4, th * 0.44, 0.34, x, y + 0.3, z, yaw), '#2b211b');
         } else {
-          const f = figure(null, 0, 0, 0, 1, (th - 0.95) * rng.range(0.86, 1), [P[rng.int(0, P.length - 1)], rng.pick(['#d9a066', '#4f8fc0', '#5fae7a', '#e6c79b', '#d98a6a']), '#e8b93c']);
-          const m = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y + 0.3, z);
-          for (const [g, c] of f) b.add(g, c, 'smooth', m);
+          const big = Math.abs(j - (n - 1) / 2) === 1; // guardians beside the door
+          const f = deity(rng.int(0, 4), (th - 0.82) * (big ? 1.08 : rng.range(0.86, 1)), [P[rng.int(0, P.length - 1)], rng.pick(['#b98a62', '#57788f', '#66896c', '#c2a17c', '#b57f64', '#a9764f']), '#b8913c'], rng.range(0.85, 1.05), rng.chance(0.5));
+          const m = new THREE.Matrix4().makeRotationY(yaw + rng.range(-0.15, 0.15)).setPosition(x, y + 0.3, z);
+          b.add(f, null, 'statue', m);
+          // The arched halo behind each.
+          b.add(new THREE.TorusGeometry(0.25, 0.035, 5, 12, Math.PI).translate(0, th - 1.05, -0.12), P[(j + i) % P.length], 'smooth', m);
         }
         // Slim pilaster between figures.
         if (j) {
           const [px, pz] = place(-len / 2 + j * (len / n), side, -0.2);
-          b.add(boxAt(0.1, th - 0.85, 0.12, px, y + 0.3, pz, yaw), face > 0 ? '#f3ead6' : '#efe2c6');
+          b.add(boxAt(0.1, th - 0.85, 0.12, px, y + 0.3, pz, yaw), face > 0 ? '#cfc4a8' : '#c8bb9c');
         }
       }
       // Parapet of little shrines: domes at the corners, barrel roofs between.
@@ -371,12 +413,14 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
         b.add(boxAt(0.62 * s, 0.3, 0.62 * s, x, top + 0.36, z), c2);
         if (j === 0 || j === m - 1) {
           b.add(new THREE.SphereGeometry(0.33 * s, 12, 8).scale(1, 0.9, 1).translate(x, top + 0.82, z), c, 'smooth');
-          b.add(new THREE.ConeGeometry(0.06, 0.28, 8).translate(x, top + 1.22, z), '#e8b93c', 'chrome');
+          b.add(new THREE.ConeGeometry(0.06, 0.28, 8).translate(x, top + 1.22, z), '#b8913c', 'chrome');
         } else {
           const roof = new THREE.CylinderGeometry(0.32 * s, 0.32 * s, 0.78 * s, 12, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2);
           if (side >= 2) roof.rotateY(Math.PI / 2);
           b.add(roof.translate(x, top + 0.62, z), c, 'smooth');
-          b.add(new THREE.ConeGeometry(0.045, 0.2, 6).translate(x, top + 1.02, z), '#e8b93c', 'chrome');
+          const [ax, az, , ] = place(-len / 2 + (j + 0.5) * (len / m), side, 0.02);
+          b.add(new THREE.TorusGeometry(0.17 * s, 0.05, 6, 12, Math.PI * 1.3).rotateZ(-Math.PI * 0.15), '#b8913c', 'smooth', new THREE.Matrix4().makeRotationY(side < 2 ? Math.PI / 2 : 0).setPosition(ax, top + 0.74, az));
+          b.add(new THREE.ConeGeometry(0.045, 0.2, 6).translate(x, top + 1.02, z), '#b8913c', 'chrome');
         }
       }
     }
@@ -384,23 +428,23 @@ function gopuram(s: Site, x: number, z: number, scale: number, turn = 0) {
   }
   // Barrel-vault crown (sala) with horseshoe gables and golden kalasams.
   const crownLen = 5.0;
-  b.add(boxAt(2.3, 0.9, crownLen - 0.5, gx, y - 0.1, cz), '#e8d3b0');
+  b.add(boxAt(2.3, 0.9, crownLen - 0.5, gx, y - 0.1, cz), '#c9b894');
   b.add(boxAt(2.7, 0.16, crownLen - 0.1, gx, y + 0.8, cz), P[1]);
   const vault = new THREE.CylinderGeometry(1.35, 1.35, crownLen, 28, 1, false, 0, Math.PI);
   vault.rotateX(Math.PI / 2).rotateZ(Math.PI / 2); // axis along z, open side down
-  b.add(vault.scale(1, 1.12, 1).translate(gx, y + 0.94, cz), '#b8402c', 'smooth');
-  for (let k = -5; k <= 5; k++) b.add(new THREE.TorusGeometry(1.37, 0.045, 6, 20, Math.PI).scale(1, 1.12, 1).translate(gx, y + 0.94, cz + k * 0.44), k % 2 ? '#e8b93c' : '#2f7f79', 'smooth');
+  b.add(vault.scale(1, 1.12, 1).translate(gx, y + 0.94, cz), '#94402f', 'smooth');
+  for (let k = -5; k <= 5; k++) b.add(new THREE.TorusGeometry(1.37, 0.045, 6, 20, Math.PI).scale(1, 1.12, 1).translate(gx, y + 0.94, cz + k * 0.44), k % 2 ? '#b8913c' : '#3f7a70', 'smooth');
   for (const s of [-1, 1]) {
     const gz = cz + s * (crownLen / 2 + 0.03);
-    b.add(new THREE.TorusGeometry(1.2, 0.2, 10, 26, Math.PI * 1.15).rotateZ(-Math.PI * 0.075).scale(1, 1.12, 1).translate(gx, y + 1.0, gz), '#e8b93c', 'smooth');
-    b.add(new THREE.CircleGeometry(1.05, 24).rotateY(s > 0 ? 0 : Math.PI).translate(gx, y + 1.35, gz + s * 0.02), '#2f7f79');
-    const f = figure(null, 0, 0, 0, 1, 1.5, ['#d9a066', '#d9a066', '#e8b93c']);
+    b.add(new THREE.TorusGeometry(1.2, 0.2, 10, 26, Math.PI * 1.15).rotateZ(-Math.PI * 0.075).scale(1, 1.12, 1).translate(gx, y + 1.0, gz), '#b8913c', 'smooth');
+    b.add(new THREE.CircleGeometry(1.05, 24).rotateY(s > 0 ? 0 : Math.PI).translate(gx, y + 1.35, gz + s * 0.02), '#3f7a70');
+    const f = figure(null, 0, 0, 0, 1, 1.5, ['#b98a62', '#b98a62', '#b8913c']);
     for (const [g, c] of f) b.add(g, c, 'smooth', new THREE.Matrix4().makeRotationY(s > 0 ? 0 : Math.PI).setPosition(gx, y + 0.75, gz + s * 0.08));
   }
   for (let k = 0; k < 7; k++) {
     const z = cz - crownLen / 2 + 0.45 + k * ((crownLen - 0.9) / 6);
     const pot = new THREE.LatheGeometry([[0.0, 0], [0.13, 0], [0.09, 0.1], [0.2, 0.26], [0.19, 0.38], [0.07, 0.5], [0.1, 0.56], [0.05, 0.66], [0.0, 1.05]].map(([r, h]) => new THREE.Vector2(r, h)), 14);
-    b.add(pot.translate(gx, y + 2.42, z), '#f0bb3f', 'chrome');
+    b.add(pot.translate(gx, y + 2.42, z), '#d9a93a', 'chrome');
   }
 
   // The gate stays open: only the two pylons are solid.

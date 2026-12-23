@@ -2,7 +2,7 @@
 
 Heads and bodies are combined freely (all men share one skeleton, all women another), skin and eyes are toned from the
 photographs, moustaches, bindis and vibhuti are painted, and veshtis, lungis, sarees and dupattas are cut here.
-Usage: python build_cast.py <rocketbox/Assets> <workdir> people|motion|animals [name ...]
+Usage: python build_cast.py <rocketbox/Assets> <workdir> people|motion|animals|statues [name ...]
 Needs `bpy`, numpy and Pillow. Then: node scripts/people/optimise.mjs <workdir>/glb, and <workdir>/animals public/models/animals
 """
 import glob
@@ -1111,11 +1111,104 @@ def animal(name):
     export(os.path.join(WORK, 'animals', f'{name}.glb'), False)
 
 
+STATUES = {
+    # Stucco figures for temple towers. Angles in degrees: (bone, axis, angle) turns applied in order, axes in world space (x = their left).
+    'blessing': ('Business_Male_06', [('R UpperArm', 'Y', 30), ('R Forearm', 'X', -118), ('L UpperArm', 'Y', -28), ('L Forearm', 'Y', 62), ('Spine1', 'Z', 5)], 'dhoti'),
+    'bearer': ('Business_Male_06', [('R UpperArm', 'Y', -34), ('R Forearm', 'Y', -78), ('L UpperArm', 'Y', 34), ('L Forearm', 'Y', 78), ('L Thigh', 'X', -14), ('L Calf', 'X', 24)], 'dhoti'),
+    'dancer': ('Business_Male_06', [('R UpperArm', 'Y', -8), ('R Forearm', 'X', -112), ('L UpperArm', 'Y', 6), ('L Forearm', 'Z', -60), ('L Thigh', 'Y', -58), ('L Thigh', 'X', -30), ('L Calf', 'Y', 104), ('R Thigh', 'Y', 12), ('R Calf', 'X', 14), ('Spine', 'Y', 8)], 'short'),
+    'goddess': ('Female_Adult_08', [('R UpperArm', 'Y', 32), ('R Forearm', 'X', -110), ('L UpperArm', 'Y', -40), ('L Forearm', 'Y', -6), ('Spine', 'Y', -7), ('Spine2', 'Y', 8)], 'dhoti'),
+    'maiden': ('Female_Adult_08', [('R UpperArm', 'Y', -46), ('R Forearm', 'Y', -92), ('L UpperArm', 'Y', -36), ('L Forearm', 'Y', 58), ('Spine', 'Y', 9), ('Spine2', 'Y', -8)], 'dhoti'),
+}
+
+
+def statue(name):
+    """A temple figure of about 700 triangles as plain numbers: position, normal, and what each corner is (0 cloth, 1 skin, 2 gold)."""
+    who, turns, dress = STATUES[name]
+    wipe()
+    rig, parts = load(who)
+    for k in [k for k in parts if k == 'opacity']:
+        bpy.data.objects.remove(parts.pop(k))
+    body, head = parts['body'], parts['head']
+    t = Tailor(body, rig)
+    waist, ankle, knee = t.waist, t.ankle, t.knee
+    cloth = t.skirt(ankle + .02 if dress == 'dhoti' else knee + .04, waist, .05 if dress == 'dhoti' else .07, True, .012)
+    skirt = make_cloth('skirt', *cloth)
+    for o in (body, head, skirt):
+        o.parent = rig
+        o.modifiers.new('A', 'ARMATURE').object = rig
+    for bone, axis, angle in turns:
+        pb = rig.pose.bones['Bip01 ' + bone]
+        at = pb.matrix.to_translation()
+        pb.matrix = Matrix.Translation(at) @ Matrix.Rotation(np.radians(angle), 4, axis) @ Matrix.Translation(-at) @ pb.matrix
+        bpy.context.view_layer.update()
+    crown_at = rig.pose.bones['Bip01 Head'].matrix.to_translation()
+    dep = bpy.context.evaluated_depsgraph_get()
+    pos, nor, kind = [], [], []
+    for o, budget in ((body, 330), (head, 170), (skirt, 150)):
+        rest = coords(o)
+        w = weights(o)
+        dom = [max(x.items(), key=lambda q: q[1])[0] if x else '' for x in w]
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(dep))
+        n = bpy.data.objects.new('n', me)
+        bpy.context.collection.objects.link(n)
+        lay = me.color_attributes.new('k', 'FLOAT_COLOR', 'POINT')
+        for i, r in enumerate(rest):
+            if o is skirt:
+                k = 2 if r[2] > waist - .05 or r[2] < cloth[0][:, 2].min() + .05 else 0
+            elif o is head:
+                k = 2 if r[2] < bones_z(rig, 'Bip01 Neck') + .02 else 1
+            else:
+                arm = any(q in dom[i] for q in ('Hand', 'Finger', 'Forearm', 'UpperArm'))
+                band = arm and 'UpperArm' in dom[i] and abs(abs(r[0]) - (abs(t.shoulder.x) + .13)) < .025
+                chest = not arm and r[2] > t.shoulder.z - .11 and r[1] < .02
+                k = 2 if band or chest else 1
+                if 'Female' in who and not arm and waist + .1 < r[2] < t.shoulder.z - .06:
+                    k = 0  # a blouse in the colour of her saree
+            lay.data[i].color = (k == 0, k == 1, k == 2, 1)
+        n.modifiers.new('D', 'DECIMATE').ratio = min(1, budget / max(1, sum(len(p.vertices) - 2 for p in me.polygons)))
+        bpy.context.view_layer.update()
+        ev = n.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+        ev.calc_loop_triangles()
+        col = ev.color_attributes['k'].data
+        for tri in ev.loop_triangles:
+            for v in tri.vertices:
+                p, q = ev.vertices[v].co, ev.vertices[v].normal
+                pos += [p.x, p.z, -p.y]
+                nor += [q.x, q.z, -q.y]
+                kind.append(int(np.argmax(col[v].color[:3])))
+    # Tall crown (kireedam).
+    prof = [(.105, .10), (.115, .15), (.092, .20), (.10, .225), (.072, .30), (.05, .37), (.028, .41), (0, .45)]
+    ring = lambda r, h, a: Vector((crown_at.x + np.sin(a) * r, crown_at.y - .01 - np.cos(a) * r, crown_at.z + h))
+    for (r0, h0), (r1, h1) in zip(prof, prof[1:]):
+        for i in range(8):
+            a, b = i / 8 * 2 * np.pi, (i + 1) / 8 * 2 * np.pi
+            q = [ring(r0, h0, a), ring(r0, h0, b), ring(r1, h1, b), ring(r1, h1, a)]
+            for tri in ((0, 1, 2), (0, 2, 3)):
+                for j in tri:
+                    d = (q[j] - Vector((crown_at.x, crown_at.y - .01, q[j].z))).normalized()
+                    pos += [q[j].x, q[j].z, -q[j].y]
+                    nor += [d.x, .25, -d.y]
+                    kind.append(2)
+    P = np.array(pos).reshape(-1, 3)
+    P[:, 1] -= P[:, 1].min()
+    P /= P[:, 1].max()  # one unit tall; the app scales it
+    print(name, 'triangles', len(P) // 3, flush=True)
+    return dict(p=[round(float(v), 3) for v in P.ravel()], n=[round(float(v), 2) for v in nor], k=kind)
+
+
+def bones_z(rig, b):
+    return rig.data.bones[b].head_local.z
+
+
 if __name__ == '__main__':
     ASSETS, WORK, what = sys.argv[1:4]
     if what == 'motion':
         for s in sys.argv[4:] or ('m', 'w'):
             motions(s)
+    elif what == 'statues':
+        import json
+        with open(os.path.join(WORK, 'statues.json'), 'w') as fh:
+            json.dump({k: statue(k) for k in STATUES}, fh, separators=(',', ':'))
     elif what == 'animals':
         for nm in sys.argv[4:] or list(ANIMALS):
             animal(nm)
