@@ -37,7 +37,7 @@ Q = 100  # units per metre inside a tile
 
 ROAD_W = {'motorway': (15, 9), 'trunk': (15, 9), 'primary': (14, 8.5), 'secondary': (10.5, 7.5), 'tertiary': (8, 6.5), 'residential': (5.6, 5), 'unclassified': (6, 5),
           'living_street': (4.4, 4.2), 'service': (4, 3.8), 'unknown': (4.4, 4.2), 'track': (3, 3), 'pedestrian': (4.5, 4.5)}
-WALK_W = {'motorway': 0, 'trunk': 2.4, 'primary': 2.8, 'secondary': 2.4, 'tertiary': 2.0, 'residential': 1.1, 'unclassified': 1.1}
+WALK_W = {'motorway': 0, 'trunk': 2.4, 'primary': 2.8, 'secondary': 2.4, 'tertiary': 2.0, 'unclassified': 0}  # lanes have no footpath: asphalt, then sand, then the wall
 FOOT = {'footway', 'path', 'steps', 'cycleway', 'bridleway'}
 CLASS = {c: i for i, c in enumerate(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'service', 'unknown', 'track', 'pedestrian'])}
 SURF = ['dirt', 'road', 'walk', 'park', 'sand', 'water', 'pitch', 'rail', 'path']

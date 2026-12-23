@@ -3,140 +3,177 @@ import type { Rng } from '../core/rng';
 import { cylAt, limb, type MeshBuilder } from './builder';
 
 /**
- * Trees are a trunk and branches (smooth cylinders) carrying canopy lobes. Each lobe is a dark
- * core blob plus a shell of alpha-tested leaf cards whose normals point out from the lobe
- * centre, so the canopy shades like a soft volume and has a ragged, leafy silhouette.
+ * The trees of Chennai's streets. Each is grown the same way: trunk, limbs, boughs, and on every bough a clump of leafy twigs
+ * (cards cut from `leaves.webp`, see scripts/build-leaves.py). What differs is the crown they fill and the leaf they carry.
  */
-
-export type Species = 'rain' | 'neem' | 'gulmohar' | 'konrai';
+export type Species = 'rain' | 'copperpod' | 'neem' | 'pungam' | 'mast' | 'gulmohar';
 
 interface SpeciesDef {
-  trunk: [number, number];
-  lobes: [number, number];
-  spread: [number, number];
-  radius: [number, number];
-  squash: number;
-  dark: string;
-  light: string;
-  bloom?: { colors: string[]; share: number };
+  /** Metres, for a grown tree: total height, height of the lowest limbs, half-width of the crown. */
+  tall: number;
+  bole: number;
+  wide: number;
+  /** Trunk radius at the foot. */
+  girth: number;
+  limbs: number;
+  clumps: number;
+  /** Radius of a clump and length of a twig. */
+  clump: number;
+  twig: number;
+  /** Crown shape: 0 = dome, 1 = flat umbrella. */
+  flat: number;
+  /** Cells of leaves.webp: leaves, and leaves with flowers. */
+  leaf: number;
+  bloom?: number;
+  /** Share of twigs in flower, on the sunny side of the crown. */
+  blooming?: number;
+  bark: string;
+  droop: number;
 }
 
 const SPECIES: Record<Species, SpeciesDef> = {
-  // Rain tree: a wide, flat umbrella over the street.
-  rain: { trunk: [2.6, 3.3], lobes: [3, 4], spread: [1.6, 2.4], radius: [1.7, 2.2], squash: 0.55, dark: '#2E5424', light: '#86AE4E' },
-  // Neem: rounder and denser, darker leaves.
-  neem: { trunk: [2.2, 2.8], lobes: [2, 3], spread: [0.8, 1.3], radius: [1.5, 1.9], squash: 0.8, dark: '#284C20', light: '#6F9E3E' },
-  // Gulmohar: umbrella canopy shot through with flame-red flowers.
-  gulmohar: {
-    trunk: [2.4, 3.0], lobes: [3, 3], spread: [1.5, 2.0], radius: [1.6, 2.0], squash: 0.5, dark: '#36602A', light: '#93B957',
-    bloom: { colors: ['#D63A22', '#EF5A2A', '#E2452B'], share: 0.45 },
-  },
-  // Konrai (golden shower, Tamil Nadu's state flower): hanging yellow bunches.
-  konrai: {
-    trunk: [2.3, 2.9], lobes: [2, 3], spread: [1.0, 1.5], radius: [1.4, 1.8], squash: 0.75, dark: '#365F27', light: '#8DB451',
-    bloom: { colors: ['#F2C230', '#F7D451', '#E9B419'], share: 0.35 },
-  },
+  // Thoongu moonji maram: a huge low umbrella.
+  rain: { tall: 11.5, bole: 3.2, wide: 7.6, girth: 0.46, limbs: 6, clumps: 34, clump: 1.75, twig: 1.35, flat: 0.75, leaf: 1, bark: '#6d6258', droop: 0.1 },
+  // Iyal vagai: a dense dome with rusty yellow flower candles on top.
+  copperpod: { tall: 10, bole: 3, wide: 4.4, girth: 0.3, limbs: 5, clumps: 26, clump: 1.35, twig: 1.15, flat: 0.25, leaf: 2, bloom: 3, blooming: 0.5, bark: '#857a6c', droop: 0.15 },
+  // Vembu: airy, rounded, long hanging feathers.
+  neem: { tall: 9, bole: 2.6, wide: 4, girth: 0.28, limbs: 5, clumps: 25, clump: 1.25, twig: 1.1, flat: 0.1, leaf: 0, bark: '#6a5a4b', droop: 0.45 },
+  // Pungam: short and thick with glossy leaves right down to head height.
+  pungam: { tall: 7, bole: 1.9, wide: 3.5, girth: 0.24, limbs: 5, clumps: 24, clump: 1.15, twig: 0.95, flat: 0.15, leaf: 4, bark: '#7b7468', droop: 0.35 },
+  // Nettilingam: a green pillar, every branch hanging.
+  mast: { tall: 11, bole: 1.1, wide: 0.85, girth: 0.15, limbs: 0, clumps: 22, clump: 0.6, twig: 1.05, flat: 0, leaf: 5, bark: '#75695a', droop: 1 },
+  // Mayil kondrai: a wide flat crown, scarlet in summer and mostly green the rest of the year.
+  gulmohar: { tall: 8, bole: 2.4, wide: 5, girth: 0.28, limbs: 5, clumps: 24, clump: 1.35, twig: 1.2, flat: 0.8, leaf: 6, bloom: 7, blooming: 0.35, bark: '#8a7f73', droop: 0.2 },
 };
 
-const BARK = '#7A6755';
+/** Twigs of one clump. The clump is lit as part of the crown first and as a ball of its own second, which gives it depth. */
+class Foliage {
+  pos: number[] = [];
+  nor: number[] = [];
+  uv: number[] = [];
+  col: number[] = [];
 
-export function pickSpecies(rng: Rng): Species {
-  const r = rng.next();
-  return r < 0.35 ? 'rain' : r < 0.7 ? 'neem' : r < 0.85 ? 'gulmohar' : 'konrai';
-}
-
-/** A street or park tree. `scale` 1 is a mature street tree about 6-7 m tall. */
-export function addShadeTree(b: MeshBuilder, rng: Rng, x: number, z: number, scale = 1, species: Species = pickSpecies(rng)) {
-  const def = SPECIES[species];
-  const h = rng.range(...def.trunk) * scale;
-  const base = new THREE.Vector3(x, 0, z);
-  const top = new THREE.Vector3(x + rng.range(-0.2, 0.2) * scale, h, z + rng.range(-0.2, 0.2) * scale);
-  b.add(limb(base, top, 0.26 * scale, 0.17 * scale, 8), BARK, 'bark', undefined, [0.75, 1]);
-  // Root flare so the trunk doesn't look stuck in the ground.
-  b.add(cylAt(0.26 * scale, 0.4 * scale, 0.35 * scale, x, 0, z, 8, true), BARK, 'bark');
-
-  const lobes = rng.int(...def.lobes);
-  const turn = rng.next() * Math.PI * 2;
-  // Centre lobe on top of the trunk, the rest on branches.
-  addLobe(b, rng, top.clone().setY(h + def.radius[0] * def.squash * scale * 0.9), def, scale);
-  for (let i = 0; i < lobes; i++) {
-    const a = turn + (i / lobes) * Math.PI * 2 + rng.range(-0.3, 0.3);
-    const reach = rng.range(...def.spread) * scale;
-    const end = new THREE.Vector3(top.x + Math.cos(a) * reach, h + rng.range(0.4, 1.2) * scale, top.z + Math.sin(a) * reach);
-    const from = top.clone().setY(h - 0.5 * scale);
-    b.add(limb(from, end, 0.13 * scale, 0.07 * scale, 6), BARK, 'bark');
-    addLobe(b, rng, end.clone().setY(end.y + 0.3 * scale), def, scale * rng.range(0.8, 1));
-  }
-}
-
-function addLobe(b: MeshBuilder, rng: Rng, c: THREE.Vector3, def: SpeciesDef, scale: number) {
-  const rx = rng.range(...def.radius) * scale;
-  const ry = rx * def.squash;
-  const rz = rx * rng.range(0.85, 1.1);
-  // Inner shell: a 20-sided blob whose every face is a leafy triangle cut from the same leaf
-  // texture, darker than the outer cards. It fills the gaps without reading as a solid ball.
-  const core = new THREE.IcosahedronGeometry(1, 0);
-  core.setAttribute('normal', core.attributes.position.clone());
-  const coreUV = core.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < coreUV.count; i += 3) {
-    coreUV.setXY(i, 0.12, 0.15);
-    coreUV.setXY(i + 1, 0.88, 0.15);
-    coreUV.setXY(i + 2, 0.5, 0.9);
-  }
-  core.scale(rx * 0.66, ry * 0.66, rz * 0.66);
-  core.translate(c.x, c.y, c.z);
-  b.add(core, def.dark, 'leaves');
-
-  const cards = Math.round(11 + rx * 6);
-  const dark = new THREE.Color(def.dark);
-  const light = new THREE.Color(def.light);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const uv: number[] = [];
-  const col: number[] = [];
-  const q = new THREE.Quaternion();
-  const e = new THREE.Euler();
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
-  const p = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  const tint = new THREE.Color();
-  for (let i = 0; i < cards; i++) {
-    // A point in the outer shell of the lobe (more cards near the top, where the light is).
-    const u = rng.next() * 2 - 1;
-    const phi = rng.next() * Math.PI * 2;
-    const up = Math.abs(u) ** 0.7 * Math.sign(u);
-    const ring = Math.sqrt(1 - up * up);
-    const shell = rng.range(0.72, 1.02);
-    const centre = new THREE.Vector3(c.x + Math.cos(phi) * ring * rx * shell, c.y + Math.max(-0.7, up) * ry * shell, c.z + Math.sin(phi) * ring * rz * shell);
-    const size = rng.range(1.1, 1.6) * scale;
-    q.setFromEuler(e.set(rng.next() * Math.PI, rng.next() * Math.PI, rng.next() * Math.PI));
-    const bloom = def.bloom && rng.chance(def.bloom.share) ? new THREE.Color(rng.pick(def.bloom.colors)) : null;
-    const jitter = rng.range(0.85, 1.12);
-    for (const [cx, cy] of corners) {
-      p.set((cx * size) / 2, (cy * size) / 2, 0).applyQuaternion(q).add(centre);
-      pos.push(p.x, p.y, p.z);
-      // Normal: out from the lobe centre, nudged up (sky light). Both faces of the card use it
-      // (the material doesn't flip normals for back faces), so the canopy shades as one volume.
-      n.set((p.x - c.x) / rx, (p.y - c.y) / ry + 0.35, (p.z - c.z) / rz).normalize();
-      nor.push(n.x, n.y, n.z);
-      uv.push((cx + 1) / 2, (cy + 1) / 2);
-      const t = THREE.MathUtils.clamp((p.y - (c.y - ry)) / (2 * ry), 0, 1);
-      tint.copy(dark).lerp(light, t * 0.85 + 0.1);
-      if (bloom) tint.lerp(bloom, 0.85);
-      col.push(tint.r * jitter, tint.g * jitter, tint.b * jitter);
+  twig(from: THREE.Vector3, dir: THREE.Vector3, roll: number, size: number, cell: number, light: number, normal: (p: THREE.Vector3) => THREE.Vector3) {
+    const side = new THREE.Vector3(0, 1, 0).cross(dir);
+    if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+    side.normalize().applyAxisAngle(dir, roll);
+    const u0 = (cell % 4) / 4;
+    const v0 = cell < 4 ? 0.5 : 0;
+    const p = new THREE.Vector3();
+    for (const [a, b] of [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 0], [0.5, 1], [-0.5, 1]]) {
+      p.copy(from).addScaledVector(side, a * size).addScaledVector(dir, b * size);
+      this.pos.push(p.x, p.y, p.z);
+      const n = normal(p);
+      this.nor.push(n.x, n.y, n.z);
+      this.uv.push(u0 + (a + 0.5) / 4, v0 + b / 2);
+      const k = light * (0.78 + 0.3 * b);
+      this.col.push(k, k, k * 0.96);
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  b.add(g, null, 'leaves');
+
+  add(b: MeshBuilder) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    b.add(g, null, 'leaves');
+  }
 }
 
-/** Small shrub or potted plant: a few leaf cards round a core. */
+/** A grown tree at the origin of (x, z). `light` draws the copy for a distance: the same shape from fewer, larger twigs. */
+export function addTree(b: MeshBuilder, rng: Rng, x: number, z: number, species: Species, light = false) {
+  const d = SPECIES[species];
+  const V = (a: number, h: number, c: number) => new THREE.Vector3(a, h, c);
+  const foot = V(x, 0, z);
+  const leaves = new Foliage();
+  const seg = light ? 4 : 8;
+  if (species === 'mast') {
+    const top = V(x + rng.range(-0.15, 0.15), d.tall - 0.3, z + rng.range(-0.15, 0.15));
+    b.add(limb(foot, top, d.girth, 0.03, seg), d.bark, 'bark', undefined, [0.75, 1]);
+    const n = light ? 26 : 120;
+    for (let i = 0; i < n; i++) {
+      const t = (i + rng.next()) / n;
+      const y = d.bole + (d.tall - d.bole) * t;
+      const r = d.wide * Math.min(1, (1 - t) * 3.2 + 0.12) * (0.8 + 0.2 * Math.sin(t * 19));
+      const a = i * 2.4 + rng.range(-0.3, 0.3);
+      const out = V(Math.cos(a), 0, Math.sin(a));
+      const from = foot.clone().setY(y + 0.35).addScaledVector(out, r * rng.range(0.35, 0.8));
+      const dir = V(out.x * 0.45, -1, out.z * 0.45).normalize();
+      leaves.twig(from, dir, rng.range(-0.7, 0.7) + Math.PI / 2 * (i % 2), (light ? 1.9 : 1) * d.twig * rng.range(0.85, 1.15), d.leaf, rng.range(0.85, 1.15), (p) => V(p.x - x, 0.25, p.z - z).normalize());
+    }
+    leaves.add(b);
+    return;
+  }
+  const lean = V(x + rng.range(-0.35, 0.35), d.bole, z + rng.range(-0.35, 0.35));
+  b.add(limb(foot, lean, d.girth, d.girth * 0.72, seg), d.bark, 'bark', undefined, [0.75, 1]);
+  if (!light) b.add(cylAt(d.girth, d.girth * 1.6, 0.4, x, -0.02, z, 9, true), d.bark, 'bark');
+  // Clumps spread evenly over the crown (golden angle), most of them near its surface.
+  const mid = V(lean.x, d.bole + (d.tall - d.bole) * 0.42, lean.z);
+  const up = d.tall - mid.y - d.clump * 0.6;
+  const turn = rng.next() * 6.28;
+  const spots: THREE.Vector3[] = [];
+  for (let i = 0; i < d.clumps; i++) {
+    const q = (i + 0.5) / d.clumps;
+    const h = 1 - q * 1.32; // from the top down to a little under the middle
+    const ring = Math.sqrt(Math.max(0, 1 - h * h));
+    const a = turn + i * 2.39996 + rng.range(-0.25, 0.25);
+    const r = (d.wide - d.clump * 0.55) * ring * rng.range(0.8, 1.04) * (i % 5 === 4 ? 0.55 : 1);
+    const y = Math.sign(h) * Math.abs(h) ** (1 + d.flat * 1.4) * up * (h < 0 ? 0.85 : 1) + (d.flat * up * 0.25);
+    spots.push(V(mid.x + Math.cos(a) * r, mid.y + y + rng.range(-0.3, 0.3), mid.z + Math.sin(a) * r));
+  }
+  // Limbs, each forking to the clumps nearest it.
+  const limbs: Array<{ tip: THREE.Vector3; r: number }> = [];
+  for (let i = 0; i < d.limbs; i++) {
+    const a = turn + (i / d.limbs) * 6.283 + rng.range(-0.3, 0.3);
+    const reach = d.wide * rng.range(0.36, 0.5);
+    const elbow = V(lean.x + Math.cos(a) * reach * 0.4, d.bole + (mid.y - d.bole) * 0.6 + 0.35, lean.z + Math.sin(a) * reach * 0.4);
+    const tip = V(lean.x + Math.cos(a) * reach, mid.y + rng.range(-0.3, 0.6), lean.z + Math.sin(a) * reach);
+    const w = d.girth * rng.range(0.42, 0.55);
+    b.add(limb(lean.clone().setY(d.bole - 0.12), elbow, w * 1.15, w * 0.85, light ? 3 : 6), d.bark, 'bark');
+    b.add(limb(elbow, tip, w * 0.85, w * 0.5, light ? 3 : 6), d.bark, 'bark');
+    limbs.push({ tip, r: w * 0.5 });
+  }
+  const c = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (const s of spots) {
+    if (!light) {
+      const near = limbs.reduce((p, q) => (q.tip.distanceTo(s) < p.tip.distanceTo(s) ? q : p));
+      b.add(limb(near.tip, s, near.r * 0.8, 0.025, 4), d.bark, 'bark');
+    }
+    const outer = c.subVectors(s, mid).divide(V(d.wide, up, d.wide)).length();
+    const high = THREE.MathUtils.clamp((s.y - mid.y) / up, -0.4, 1);
+    const twigs = light ? 3 : 11;
+    for (let k = 0; k < twigs; k++) {
+      const v = 1 - ((k + 0.5) / twigs) * 1.75;
+      const a = k * 2.39996 + rng.next() * 0.8;
+      const ring = Math.sqrt(Math.max(0, 1 - v * v));
+      const dir = V(Math.cos(a) * ring, v * (1 - d.droop * 0.4) - d.droop * 0.35, Math.sin(a) * ring);
+      dir.addScaledVector(n.subVectors(s, mid).normalize(), 0.35).normalize();
+      const size = d.twig * rng.range(0.85, 1.2) * (light ? 2.1 : 1);
+      const from = s.clone().addScaledVector(dir, d.clump * (light ? -0.25 : 0.08));
+      const bloom = d.bloom !== undefined && high > 0.15 && v > -0.2 && rng.chance(d.blooming!);
+      const shade = (0.62 + 0.3 * Math.min(1, outer) + 0.22 * Math.max(0, high)) * rng.range(0.88, 1.1);
+      leaves.twig(from, dir, rng.range(0, 3.14), size, bloom ? d.bloom! : d.leaf, shade, (p) => {
+        n.subVectors(p, mid).divide(V(d.wide, up * 1.1, d.wide)).normalize();
+        return c.subVectors(p, s).normalize().multiplyScalar(0.55).add(n).add(V(0, 0.3, 0)).normalize().clone();
+      });
+    }
+  }
+  leaves.add(b);
+}
+
+/** Small shrub or potted plant. */
 export function addShrub(b: MeshBuilder, rng: Rng, x: number, y: number, z: number, r = 0.5) {
-  addLobe(b, rng, new THREE.Vector3(x, y + r * 0.6, z), { ...SPECIES.neem, radius: [r, r * 1.1], squash: 0.75 }, 1);
+  const leaves = new Foliage();
+  const c = new THREE.Vector3(x, y + r * 0.35, z);
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.4;
+    const v = 1 - (i / 16) * 1.1;
+    const dir = new THREE.Vector3(Math.cos(a) * Math.sqrt(1 - Math.min(1, v * v)), v + 0.15, Math.sin(a) * Math.sqrt(1 - Math.min(1, v * v))).normalize();
+    leaves.twig(c, dir, rng.next() * 3, r * rng.range(1.1, 1.5), 4, 0.85 + 0.25 * v, (p) => p.clone().sub(c).add(new THREE.Vector3(0, r * 0.4, 0)).normalize());
+  }
+  leaves.add(b);
 }
 
 /** Coconut palm: curving ringed trunk, arching two-sided fronds, a bunch of coconuts. */
@@ -158,23 +195,25 @@ export function addPalm(b: MeshBuilder, rng: Rng, x: number, z: number) {
   }
   const crown = pts[segs];
 
-  const fronds = rng.int(11, 14);
+  const fronds = 24;
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
   const col: number[] = [];
   const steps = 7;
-  const base = new THREE.Color('#4F8A35');
-  const old = new THREE.Color('#8A9A3E');
+  const base = new THREE.Color('#4d7431');
+  const old = new THREE.Color('#8d8a48');
   for (let f = 0; f < fronds; f++) {
-    const a = (f / fronds) * Math.PI * 2 + rng.range(-0.15, 0.15);
-    const len = rng.range(3.4, 4.4);
-    const width = rng.range(1.5, 1.9);
-    const rise = rng.range(-0.1, 0.9); // young fronds point up, old ones hang
-    const droop = rng.range(1.3, 2.4);
+    // From the spear in the middle to the old fronds hanging against the trunk.
+    const age = f / (fronds - 1);
+    const a = f * 2.39996 + rng.range(-0.15, 0.15);
+    const len = rng.range(3.6, 4.5) * (0.8 + 0.2 * Math.min(1, age * 3));
+    const width = rng.range(1.15, 1.45);
+    const rise = 1.5 - age * 2.1;
+    const droop = 0.75 + age * 0.55;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    const shade = base.clone().lerp(old, rise < 0.2 ? 0.6 : rng.range(0, 0.3));
+    const shade = base.clone().lerp(old, age > 0.85 ? 0.8 : rng.range(0, 0.3));
     const ring: Array<[THREE.Vector3, THREE.Vector3]> = [];
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;

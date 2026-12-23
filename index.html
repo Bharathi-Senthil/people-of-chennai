@@ -81,6 +81,8 @@
       <button type="button" class="close" aria-label="Close">×</button>
       <h2>Your look</h2>
       <ul></ul>
+      <h2>Your ride</h2>
+      <div id="garage"></div>
     </section>
 
     <section id="day" class="panel" hidden>
@@ -100,7 +102,7 @@
         <h3>On foot</h3>
         <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys walk <kbd>Shift</kbd> run <kbd>E</kbd> talk</p>
         <h3>Riding and driving</h3>
-        <p><kbd>F</kbd> your scooty, or any vehicle beside you</p>
+        <p><kbd>F</kbd> your own ride, or any vehicle beside you</p>
         <p><kbd>W</kbd> or <kbd>↑</kbd> go <kbd>S</kbd> or <kbd>↓</kbd> brake, reverse</p>
         <p><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd> steer <kbd>R</kbd> offer a ride</p>
         <p><kbd>Space</kbd> handbrake</p>
@@ -113,7 +115,7 @@
       <div class="for-touch">
         <p><b>Left thumb</b> walks; push to the rim to run. When driving: up goes, back brakes, sideways steers.</p>
         <p><b>Drag</b> to look, <b>pinch</b> to zoom, <b>tap</b> someone to meet them.</p>
-        <p>Stand beside your scooty, or any vehicle, and tap the <b>orange button</b>.</p>
+        <p>Stand beside your own ride, or any vehicle, and tap the <b>orange button</b>.</p>
         <p>Stop beside someone and tap <b>Offer a ride</b>. Wait at a <b>bus stop</b>, or climb to a <b>metro</b> platform, to go by bus or train.</p>
         <p>The <b>paper plane</b> shows the city from the sky.</p>
         <p>Tap the <b>small map</b> for the big one, then tap a place for directions.</p>
@@ -136,7 +138,7 @@
       </div>
       <div id="map-pop" hidden><b></b><span></span><div><button type="button" data-do="route">Directions</button><button type="button" data-do="go">Go now</button></div></div>
       <footer>
-        <ul><li style="--c: #ffb02e">To meet</li><li style="--c: #43d39a">Met</li><li style="--c: #7cc7ff">Your scooty</li><li style="--c: #ffd02e">Auto</li></ul>
+        <ul><li style="--c: #ffb02e">To meet</li><li style="--c: #43d39a">Met</li><li style="--c: #7cc7ff">Your ride</li><li style="--c: #ffd02e">Auto</li></ul>
         <a id="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
         <div id="map-route" hidden><span><b>0 m</b> to go</span><button type="button" id="map-clear">Clear</button></div>
       </footer>
@@ -165,7 +167,7 @@
       <h2>About</h2>
       <p>People of Chennai is a small Chennai to walk, ride and drive through. Everyone standing in its streets is someone who builds things here: designers, developers, makers, founders.</p>
       <p>The profiles you see right now are <b>sample data</b> while the project is being set up.</p>
-      <p class="muted">Streets, buildings and coastline are the real ones: map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Overture Maps Foundation (ODbL). Building heights: Open Buildings 2.5D Temporal (Google Research, CC BY 4.0), estimated where neither has any. Trees: canopy height map by Meta and World Resources Institute (CC BY 4.0). Ground colour: contains modified Copernicus Sentinel data 2024–2026. Live weather by Open-Meteo (CC BY 4.0). Also built with: MakeHuman people, walking and running from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, created with funding from NSF EIA-0196217), 100STYLE motion capture (CC BY 4.0, Mason, Starke and Komura), ambientCG surfaces and a Poly Haven sky.</p>
+      <p class="muted">Streets, buildings and coastline are the real ones: map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Overture Maps Foundation (ODbL). Building heights: Open Buildings 2.5D Temporal (Google Research, CC BY 4.0), estimated where neither has any. Trees: canopy height map by Meta and World Resources Institute (CC BY 4.0). Ground colour: contains modified Copernicus Sentinel data 2024–2026. Live weather by Open-Meteo (CC BY 4.0). People, their motion and the animals: <a href="models/people/LICENSE.txt" target="_blank" rel="noopener noreferrer">Microsoft Rocketbox</a> (© 2020 Microsoft, MIT), dressed for Chennai by us. Vehicle names belong to their makers, who are not connected with this project. Also built with ambientCG surfaces and a Poly Haven sky.</p>
       <form method="dialog"><button class="btn">Back to the city</button></form>
     </dialog>
 

@@ -3,6 +3,7 @@ import { COLORS } from '../config';
 import { coastAt, inflate, type MapMeta } from './geo';
 import { FLOOR, T, hash, parse, type Building, type Tile } from './pack';
 import { Streets, Road } from './streets';
+import { PROP } from './propkinds';
 
 /**
  * Turns map tiles into geometry, off the main thread.
@@ -38,7 +39,7 @@ export type Reply =
   | { type: 'ready' }
   | { type: 'tile'; pack: string; key: string; x: number; z: number; meshes: Mesh[]; solids: Solids; grid: Uint8Array }
   | { type: 'packDone'; pack: string }
-  | { type: 'detail'; key: string; meshes: Mesh[]; trees: Float32Array; lamps: Float32Array; walls: Float32Array };
+  | { type: 'detail'; key: string; meshes: Mesh[]; trees: Float32Array; lamps: Float32Array; walls: Float32Array; props: Float32Array };
 
 const cache = new Map<string, Tile>();
 let meta: MapMeta;
@@ -270,6 +271,26 @@ function makeBase(t: Tile): Mesh[] {
     }
   }
   return out.meshes();
+}
+
+/**
+ * Which tree stands here (a number for `Greenery`). Avenues have rain trees and copperpods, lanes neem and pungam, compounds
+ * mast trees and the odd coconut palm. Nobody plants a palm on a Chennai street.
+ */
+function planted(x: number, z: number, high: number) {
+  const n = streets.nearest(x, z, 26);
+  const [u, v] = [hash(x, z), hash(z, x)];
+  const kerb = n.edge >= 0 && n.d < streets.width[n.edge] / 2 + 3.5;
+  const pick = (...odds: Array<[number, number]>) => {
+    let k = u * odds.reduce((a, o) => a + o[1], 0);
+    for (const [kind, w] of odds) if ((k -= w) <= 0) return kind;
+    return odds[0][0];
+  };
+  const [rain, copper, neem, pungam] = [v < 0.5 ? 0 : 1, v < 0.5 ? 2 : 3, v < 0.5 ? 4 : 5, v < 0.5 ? 6 : 7];
+  if (high < 4.5) return pick([pungam, 5], [neem, 4], [copper, 1]);
+  if (kerb && streets.cls[n.edge] <= Road.Tertiary) return high > 8 ? pick([rain, 42], [copper, 32], [neem, 14], [pungam, 6], [9, 5]) : pick([copper, 34], [pungam, 28], [neem, 26], [9, 6], [rain, 6]);
+  if (kerb) return pick([neem, 30], [pungam, 30], [copper, 26], [9, 5], [rain, high > 9 ? 20 : 2]);
+  return pick([neem, 30], [pungam, 22], [copper, 16], [8, high > 6 ? 17 : 0], [10 + Math.floor(v * 3), high > 7 && high < 15 ? 10 : 0], [rain, high > 10 ? 25 : 2], [9, 3]);
 }
 
 /** Openings of each facade type, bay by bay: left and right in pixels of 256 to a bay, and whether it is a balcony door. */
@@ -585,7 +606,7 @@ function makeDetail(t: Tile) {
           if (!own(x, z) || ground(x, z) === 1 || ground(x, z) === 5) continue;
           // The canopy map misses young trees: a few saplings along the kerb.
           const u = hash(x, z);
-          if (u < 0.1 && !taken(x, z, 1.1)) plant(x, z, Math.floor(hash(z, x) * 8), 3 + 9 * u);
+          if (u < 0.06 && !taken(x, z, 1.1)) plant(x, z, 4 + Math.floor(hash(z, x) * 4), 2.6 + 20 * u);
         }
         // Lamps on both sides of main roads, one side of the lanes.
         if (big || (side > 0 && len > 16)) {
@@ -600,17 +621,115 @@ function makeDetail(t: Tile) {
       }
     }
   }
-  // Real trees at their real height. Coconut palms are common among those of middling size.
+  // Electric poles along one side of every smaller street, their cables, and what else stands at the kerb.
+  const props: number[] = [];
+  const put = (kind: number, x: number, z: number, turn: number) => props.push(kind, x, z, turn);
+  const poles: Array<{ x: number; z: number }> = [];
+  const q0 = { x: 0, z: 0, dx: 0, dz: 0 };
+  const wired = (e: number) => streets.cls[e] >= Road.Secondary && streets.cls[e] <= Road.Living && streets.length[e] > 18;
+  const count = (e: number) => Math.max(1, Math.round(streets.length[e] / 29));
+  const pole = (e: number, k: number) => {
+    streets.sample(e * 2, ((k + 0.5) * streets.length[e]) / count(e), q0);
+    const off = streets.width[e] / 2 + (streets.cls[e] <= Road.Tertiary ? 1.7 : 0.35);
+    return { x: q0.x + q0.dz * off, z: q0.z - q0.dx * off, dx: q0.dx, dz: q0.dz };
+  };
+  const cable = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, sag: number, r = 0.011) => {
+    const len = Math.hypot(bx - ax, bz - az) || 1;
+    const n = Math.max(3, Math.min(8, Math.round(len / 4)));
+    const [nx, nz] = [(-(bz - az) / len) * r, ((bx - ax) / len) * r];
+    const b = out.get('flat');
+    const c = rgb('#17181a');
+    let last = -1;
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const [x, y, z] = [ax + (bx - ax) * u, ay + (by - ay) * u - sag * 4 * u * (1 - u), az + (bz - az) * u];
+      const v = b.vert(x, y + r, z, 0, 1, 0, 0, 0, c);
+      b.vert(x, y - r, z, 0, 1, 0, 0, 0, c);
+      b.vert(x + nx, y, z + nz, 0, 1, 0, 0, 0, c);
+      b.vert(x - nx, y, z - nz, 0, 1, 0, 0, 0, c);
+      if (last >= 0) for (const [p, q] of [[0, 1], [2, 3]]) b.idx.push(last + p, last + q, v + p, v + p, last + q, v + q, last + p, v + p, last + q, v + p, v + q, last + q);
+      last = v;
+    }
+  };
+  const span = (a: { x: number; z: number; dx: number; dz: number }, b: { x: number; z: number; dx: number; dz: number }) => {
+    const u = hash(a.x, b.z);
+    // Across the arms: the pole's own arms lie square to the street.
+    for (const [w, y] of [[0.69, 8.12], [0, 8.12], [-0.69, 8.12], [0.5, 7.52], [-0.5, 7.52]]) cable(a.x + a.dz * w, y, a.z - a.dx * w, b.x + b.dz * w, y, b.z - b.dx * w, 0.35 + 0.25 * hash(w * 9, u));
+    // Television and internet cables, slung lower and never two alike.
+    for (let i = 0; i < 2 + u * 3; i++) cable(a.x, 6.7 - i * 0.22, a.z, b.x, 6.6 - i * 0.24 - 0.2 * hash(i, u), b.z, 0.5 + 0.55 * hash(u, i), 0.014 + 0.012 * hash(i, u * 7));
+  };
+  for (const e of streets.within(x0 - 4, z0 - 4, x0 + T + 4, z0 + T + 4)) {
+    const cls = streets.cls[e];
+    const len = streets.length[e];
+    const w = streets.width[e];
+    if (wired(e)) {
+      const n = count(e);
+      for (let k = 0; k < n; k++) {
+        const a = pole(e, k);
+        if (!own(a.x, a.z)) continue;
+        if (!taken(a.x, a.z, 0.16) && ground(a.x, a.z) !== 5) {
+          put(k === 0 && n > 2 && hash(e, 77) < 0.1 && !taken(a.x, a.z, 1.2) ? PROP.transformer : PROP.pole, a.x, a.z, Math.atan2(-a.dz, a.dx));
+          poles.push(a);
+        }
+        if (k + 1 < n) span(a, pole(e, k + 1));
+        else {
+          // On over the junction to the street that carries straight on.
+          let best = -1;
+          let turn = 0.3;
+          for (const d of streets.out[streets.end(e * 2)]) {
+            if (d >> 1 === e || !wired(d >> 1)) continue;
+            streets.sample(d, 1, q0);
+            const c = q0.dx * a.dx + q0.dz * a.dz;
+            if (c > turn) [turn, best] = [c, d];
+          }
+          if (best >= 0) span(a, pole(best >> 1, best & 1 ? count(best >> 1) - 1 : 0));
+        }
+      }
+    }
+    // Stalls, carts, boxes and bins: one of each kind at most to a stretch of street, by chance.
+    if (cls >= Road.Primary && cls <= Road.Living && len > 26) {
+      const busy = cls <= Road.Tertiary;
+      const odds: Array<[number, number, number]> = [
+        [PROP.tea, busy ? 0.3 : 0.1, 1.25], [PROP.coconut, busy ? 0.22 : 0.05, 0.85], [PROP.istri, busy ? 0.03 : 0.12, 0.9], [PROP.fruit, busy ? 0.16 : 0.09, 1],
+        [PROP.pillar, 0.22, 0.45], [PROP.bins, 0.2, 0.8], [PROP.bench, busy ? 0.18 : 0.06, 0.6],
+      ];
+      odds.forEach(([kind, share, r], i) => {
+        if (hash(e * 3.1 + i, len) > share) return;
+        const side = hash(e, i * 5) < 0.5 ? 1 : -1;
+        streets.sample(e * 2, len * (0.14 + 0.72 * hash(i * 11, e)), q0);
+        const off = w / 2 + (busy ? 2.2 : 0.15 + r);
+        const [x, z] = [q0.x - q0.dz * off * side, q0.z + q0.dx * off * side];
+        const g = ground(x, z);
+        if (!own(x, z) || g === 1 || g === 5 || g === 7 || taken(x, z, r) || poles.some((p) => Math.hypot(p.x - x, p.z - z) < r + 0.5)) return;
+        for (let k = 0; k < props.length; k += 4) if (Math.hypot(props[k + 1] - x, props[k + 2] - z) < r + 1.4) return;
+        put(kind, x, z, Math.atan2(q0.dz * side, -q0.dx * side));
+      });
+    }
+  }
+  // A drooping line from the nearest pole to each house.
+  for (const h of t.buildings) {
+    if (h.kind === 6 || h.front >= h.pts.length / 2 || hash(h.seed * 41, 2) < 0.18) continue;
+    const f = wall(h, h.front);
+    const u = 0.2 + 0.6 * hash(h.seed * 41, 7);
+    const [x, z] = [f.x + f.ex * f.len * u, f.z + f.ez * f.len * u];
+    let best: { x: number; z: number } | null = null;
+    let reach = 24;
+    for (const p of poles) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < reach && (p.x - x) * f.nx + (p.z - z) * f.nz > 0.5) [best, reach] = [p, d];
+    }
+    if (best) cable(best.x, 6.9 + 0.5 * hash(h.seed, 8), best.z, x, Math.min(h.h - 0.25, 5.6 + hash(h.seed, 9)), z, 0.25 + 0.03 * reach, 0.012);
+  }
+  // Real trees at their real height, each of a kind that grows in such a place.
   for (let i = 0; i < t.trees.length; i += 3) {
     const [x, z, high] = [x0 + t.trees[i] / 100, z0 + t.trees[i + 1] / 100, t.trees[i + 2] / 100];
-    const u = hash(x, z);
-    plant(x, z, high > 6 && high < 13 && u < 0.16 ? 8 + Math.floor(u * 18.7) : Math.floor(hash(z, x) * 8), high);
+    plant(x, z, planted(x, z, high), high);
   }
   // Palms line the back of the beach.
   for (let j = 0; j < T / 2; j += 4) for (let i = 0; i < T / 2; i += 4) {
     const x = x0 + (i + hash(i + t.tx * 7, j)) * 2 + 1;
     const z = z0 + (j + hash(j, i + t.tz * 5)) * 2 + 1;
-    if (t.grid[j * (T / 2) + i] === 4 && ground(x - 14, z) !== 4 && ground(x - 14, z) !== 255 && hash(z, x) < 0.35 && !taken(x, z, 1)) plant(x, z, 8 + Math.floor(hash(x, z) * 3), 9);
+    if (t.grid[j * (T / 2) + i] === 4 && ground(x - 14, z) !== 4 && ground(x - 14, z) !== 255 && hash(z, x) < 0.35 && !taken(x, z, 1)) plant(x, z, 10 + Math.floor(hash(x, z) * 3), 9);
   }
   // Compound walls with a gate, between a house and its street.
   const walls: number[] = [];
@@ -637,6 +756,8 @@ function makeDetail(t: Tile) {
       out.box('flat', f, q0 - 0.04, q1 + 0.04, tall, tall + 0.08, d - 0.15, d + 0.15, '#C2BDB2');
       for (const e of [d - 0.1, d + 0.1]) walls.push(...P(e < d ? q0 : q1, e), ...P(e < d ? q1 : q0, e));
     };
+    if (free(g0 + gate / 2, d + 0.95) && h.kind === 0 && hash(h.seed * 19, 11) < 0.55) put(PROP.kolam, ...P(g0 + gate / 2, d + 0.95), Math.atan2(f.nx, f.nz));
+    if (hash(h.seed * 19, 12) < 0.12 && free(g0 - 1.2, d + 0.5)) put(PROP.drum, ...P(g0 - 1.2, d + 0.5), Math.atan2(f.nx, f.nz));
     run(a0, g0);
     run(g0 + gate, a1);
     if (free(g0, d) && free(g0 + gate, d)) {
@@ -665,7 +786,7 @@ function makeDetail(t: Tile) {
       out.box('flat', { x, z, ex: f.nx, ez: f.nz, nx: -f.ex, nz: -f.ez, len: d }, 0, d - 0.1, -0.05, tall - 0.02, -0.08, 0.08, color, 0.9);
     }
   }
-  return { meshes: out.meshes(), trees: new Float32Array(trees), lamps: new Float32Array(lamps), walls: new Float32Array(walls) };
+  return { meshes: out.meshes(), trees: new Float32Array(trees), lamps: new Float32Array(lamps), walls: new Float32Array(walls), props: new Float32Array(props) };
 }
 
 const send = (r: Reply, meshes: Mesh[] = [], more: ArrayBufferLike[] = []) =>
@@ -708,7 +829,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     send({ type: 'packDone', pack: r.id });
   } else if (r.type === 'detail') {
     const t = cache.get(r.key);
-    const d = t ? makeDetail(t) : { meshes: [], trees: new Float32Array(), lamps: new Float32Array(), walls: new Float32Array() };
-    send({ type: 'detail', key: r.key, ...d }, d.meshes, [d.trees.buffer, d.lamps.buffer, d.walls.buffer]);
+    const d = t ? makeDetail(t) : { meshes: [], trees: new Float32Array(), lamps: new Float32Array(), walls: new Float32Array(), props: new Float32Array() };
+    send({ type: 'detail', key: r.key, ...d }, d.meshes, [d.trees.buffer, d.lamps.buffer, d.walls.buffer, d.props.buffer]);
   } else for (const k of r.keys) cache.delete(k);
 };

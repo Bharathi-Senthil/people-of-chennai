@@ -1,6 +1,7 @@
 import { distance } from './map';
 import type { Weather } from '../core/daylight';
 import type { Outfit } from '../data/outfits';
+import type { Kind } from '../entities/vehicles';
 import type { Person } from '../data/people';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -182,6 +183,22 @@ export class UI {
     };
     $('#style-btn').addEventListener('click', () => show(panel.hidden === true));
     $('.close', panel).addEventListener('click', () => show(false));
+  }
+
+  /** Which vehicle is one's own. */
+  garage(list: Partial<Record<Kind, { name: string; note: string }>>, current: Kind, onPick: (k: Kind) => void) {
+    const row = $('#garage');
+    for (const [kind, v] of Object.entries(list) as Array<[Kind, { name: string; note: string }]>) {
+      const b = Object.assign(document.createElement('button'), { type: 'button' });
+      b.dataset.kind = kind;
+      b.setAttribute('aria-pressed', String(kind === current));
+      b.append(Object.assign(document.createElement('strong'), { textContent: v.name }), Object.assign(document.createElement('small'), { textContent: v.note }));
+      b.addEventListener('click', () => {
+        row.querySelectorAll('button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+        onPick(kind);
+      });
+      row.append(b);
+    }
   }
 
   onHorn(fn: () => void) {

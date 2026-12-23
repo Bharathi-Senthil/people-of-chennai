@@ -1376,3 +1376,30 @@ body:has(#next:not([hidden])) #toast {
     height: 34px;
   }
 }
+
+#style h2:not(:first-of-type) {
+  margin-top: 1.1rem;
+}
+#garage {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+#garage button {
+  display: grid;
+  gap: 1px;
+  padding: 0.5rem 0.4rem;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.09);
+}
+#garage strong {
+  font-size: 0.86rem;
+}
+#garage small {
+  font-size: 0.68rem;
+  opacity: 0.72;
+}
+#garage button[aria-pressed='true'] {
+  background: var(--marigold);
+  color: #2a1600;
+}

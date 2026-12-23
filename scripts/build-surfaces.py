@@ -5,7 +5,6 @@ Needs numpy, Pillow and bpy (used only to read the .hdr). Sources and licences: 
 
   <name>.webp    colour, levelled so its average is mid grey: vertex colours set the hue in the app
   <name>-n.webp  normal x, normal y, roughness
-  leaves.webp    a spray of scanned leaves with alpha
   sky.webp       upper half of the sky; the app takes cloud shapes from it
 """
 import glob
@@ -60,52 +59,6 @@ def surface(name):
     save(np.dstack([n[..., 0], n[..., 1], r]), f'{name}-n.webp', 90)
 
 
-def leaves():
-    size = 1024
-    rng = np.random.default_rng(4)
-    crops = []
-    for aid in ('LeafSet014', 'LeafSet024'):
-        d = folder(aid)
-        col = Image.open(glob.glob(d + '/*_Color.jpg')[0]).convert('RGB')
-        op = Image.open(glob.glob(d + '/*_Opacity.jpg')[0]).convert('L')
-        cols, rows = (3, 2) if aid == 'LeafSet014' else (3, 3)
-        w, h = col.width // cols, col.height // rows
-        for i in range(cols):
-            for j in range(rows):
-                box = (i * w, j * h, (i + 1) * w, (j + 1) * h)
-                im = col.crop(box)
-                im.putalpha(op.crop(box))
-                bb = im.getchannel('A').point(lambda v: 255 if v > 100 else 0).getbbox()
-                crops.append(im.crop(bb))
-    sheet = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    # Twigs radiating from the middle, leaves set along both sides (deepest first, so darker).
-    items = []
-    for t in range(15):
-        a = t / 15 * 2 * np.pi + rng.uniform(-.2, .2)
-        reach = rng.uniform(.30, .43) * size
-        for k in range(8):
-            for side in (-1, 1):
-                d = reach * (.12 + k / 8 * .86)
-                items.append((rng.random() * .6 + k * .05, size / 2 + np.cos(a) * d, size / 2 + np.sin(a) * d, a + side * rng.uniform(.5, 1.0)))
-    for depth, x, y, a in sorted(items):
-        leaf = crops[rng.integers(len(crops))]
-        L = int(rng.uniform(.10, .135) * size)
-        leaf = leaf.resize((max(4, int(L * leaf.width / leaf.height * .72)), L), Image.LANCZOS)
-        px = np.asarray(leaf).astype(np.float32)
-        px[..., :3] *= .55 + .5 * min(1, depth)
-        leaf = Image.fromarray(np.clip(px, 0, 255).astype(np.uint8), 'RGBA').rotate(-np.degrees(a) - 90, expand=True, resample=Image.BICUBIC)
-        cx, cy = x + np.cos(a) * L * .45, y + np.sin(a) * L * .45
-        sheet.alpha_composite(leaf, (int(np.clip(cx - leaf.width / 2, 0, size - leaf.width)), int(np.clip(cy - leaf.height / 2, 0, size - leaf.height))))
-    a = np.asarray(sheet.resize((512, 512), Image.LANCZOS)).astype(np.float32) / 255
-    rgb, al = to_lin(a[..., :3]), a[..., 3:]
-    vis = al[..., 0] > .5
-    lum = rgb.mean(-1, keepdims=True)
-    rgb = lum + (rgb - lum) * .45
-    rgb = rgb / rgb[vis].mean(0) * .42
-    fill = np.where(vis[..., None], rgb, .3)  # colour bleed under the cut-out
-    Image.fromarray((np.dstack([np.clip(to_srgb(fill), 0, 1), al]) * 255).astype(np.uint8), 'RGBA').save(os.path.join(OUT, 'leaves.webp'), quality=86, method=6, exact=True)
-
-
 def sky():
     import bpy
     im = bpy.data.images.load(os.path.abspath(SKY))
@@ -128,5 +81,4 @@ if __name__ == '__main__':
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(surface, SURFACES))
-    leaves()
     sky()

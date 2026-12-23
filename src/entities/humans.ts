@@ -4,18 +4,27 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 /**
- * The city's people: MakeHuman bodies and clothes (CC0) carrying recorded human motion
- * (CMU Graphics Lab for walking and running, 100STYLE, CC BY 4.0, for the rest), built by scripts/people/. Each GLB holds a full-detail mesh, a light
- * one for the distance, and its own clips.
+ * The city's people: photographed faces and clothes from the Microsoft Rocketbox library (MIT), toned and dressed for Chennai by
+ * scripts/people/build_cast.py. Each GLB holds a full-detail mesh and a light one for the distance; men and women each share one
+ * file of recorded motion.
  */
-export const MODELS = ['m-hero', 'm-tee', 'm-shirt', 'm-casual', 'm-veshti', 'm-office', 'w-saree', 'w-tee', 'w-kurti', 'w-formal'] as const;
+export const MODELS = [
+  'm-hero', 'm-office', 'm-shirt', 'm-tee', 'm-checks', 'm-cap', 'm-kurta', 'm-polo', 'm-veshti', 'm-lungi', 'm-black',
+  'w-saree', 'w-saree2', 'w-kurti', 'w-kurti2', 'w-hijab', 'w-abaya', 'w-tee', 'w-shirt',
+] as const;
 export type ModelId = (typeof MODELS)[number];
+
+/** Height against the library's 1.81 m men and 1.74 m women: people here are a little shorter, and not all the same. */
+const SIZE: Record<ModelId, number> = {
+  'm-hero': 0.98, 'm-office': 0.955, 'm-shirt': 0.935, 'm-tee': 0.965, 'm-checks': 0.95, 'm-cap': 0.93, 'm-kurta': 0.96, 'm-polo': 0.94, 'm-veshti': 0.925, 'm-lungi': 0.92, 'm-black': 0.97,
+  'w-saree': 0.915, 'w-saree2': 0.935, 'w-kurti': 0.93, 'w-kurti2': 0.915, 'w-hijab': 0.93, 'w-abaya': 0.92, 'w-tee': 0.95, 'w-shirt': 0.94,
+};
 
 export interface HumanLook {
   model: ModelId;
-  /** Dye for the upper garment (saree, kurti, tee, veshti shirt). Prints and gold borders keep their colour. */
+  /** Dye for the upper garment, or the saree. Prints and gold borders keep their colour. */
   top?: string;
-  /** Dye for the lower garment, or the blouse of a saree. */
+  /** Dye for the dupatta, or the blouse of a saree. */
   bottom?: string;
   /** Multiplies the skin: '#ffffff' leaves it as made. */
   skin?: string;
@@ -24,10 +33,18 @@ export interface HumanLook {
 /** How someone walks when nobody is steering them. */
 export type Gait = 'Walk' | 'Phone' | 'Pockets';
 
-/** Ground covered by one full cycle (two steps) of each recorded clip, metres, for a 1.77 m body; build_people.py prints it. */
-const STRIDE = { Walk: 1.5, Phone: 1.35, Pockets: 1.4, Run: 2.56 } as const;
-/** The pace each clip was recorded at, m/s. */
-const PACE = { Walk: 1.33, Phone: 1.01, Pockets: 1.05, Run: 3.45 } as const;
+/** What someone standing or sitting is doing. */
+export type Mood = 'Idle' | 'Look' | 'Talk' | 'Talk2' | 'Listen' | 'Laugh' | 'Text' | 'Call' | 'Sit' | 'Drink' | 'Squat' | 'Read';
+
+/** Ground covered by one full cycle (two steps) of each recorded clip in metres, and the pace it was recorded at in m/s; build_cast.py prints them. */
+const STRIDES = {
+  m: { Walk: 1.496, Phone: 1.204, Pockets: 1.086, Run: 2.357 },
+  w: { Walk: 1.597, Phone: 1.457, Pockets: 1.297, Run: 2.631 },
+} as const;
+const PACES = {
+  m: { Walk: 1.402, Phone: 0.821, Pockets: 0.693, Run: 3.075 },
+  w: { Walk: 1.295, Phone: 1.214, Pockets: 0.926, Run: 3.157 },
+} as const;
 /** Speeds between which a walk turns into a run. */
 const RUN_FROM = 2.0;
 const RUN_FULL = 2.9;
@@ -39,6 +56,12 @@ const base = import.meta.env.BASE_URL;
 export class HumanLibrary {
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private models = new Map<ModelId, GLTF>();
+  private motion = new Map<string, Promise<THREE.AnimationClip[]>>();
+  private clips: Record<string, THREE.AnimationClip[]> = {};
+
+  has(id: ModelId) {
+    return this.models.has(id);
+  }
 
   /** Loads the given people. onProgress gets 0..1. */
   async preload(ids: Iterable<ModelId>, onProgress?: (f: number) => void) {
@@ -46,7 +69,10 @@ export class HumanLibrary {
     let done = 0;
     await Promise.all(
       wanted.map(async (id) => {
-        const gltf = await this.loader.loadAsync(`${base}models/people/${id}.glb`);
+        const sex = id[0];
+        if (!this.motion.has(sex)) this.motion.set(sex, this.loader.loadAsync(`${base}models/people/motion-${sex}.glb`).then((g) => g.animations));
+        const [gltf, clips] = await Promise.all([this.loader.loadAsync(`${base}models/people/${id}.glb`), this.motion.get(sex)!]);
+        this.clips[sex] = clips;
         gltf.scene.traverse((o) => {
           const map = ((o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined)?.map;
           if (map) map.anisotropy = 4;
@@ -60,54 +86,52 @@ export class HumanLibrary {
   create(look: HumanLook): Human {
     const gltf = this.models.get(look.model);
     if (!gltf) throw new Error(`Model ${look.model} not preloaded`);
-    return new Human(gltf, look);
+    return new Human(gltf, look, this.clips[look.model[0]]);
   }
 }
 
-/**
- * Vertex colours are dye masks: red = upper garment, green = lower, blue = skin, all three = eyes. The dye only
- * takes on grey cloth, so gold borders, prints and denim come through untouched.
- */
+/** The model's second texture is a dye mask: red = first colour, green = second, blue = skin. White vertices are eyes. */
 function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
   const mat = src.clone();
   mat.metalness = 0;
   if (src.name === 'hair') {
-    mat.alphaTest = 0.3;
+    mat.alphaTest = 0.35;
     mat.transparent = false;
     mat.depthWrite = true;
     mat.alphaToCoverage = true;
     mat.side = THREE.DoubleSide;
-    mat.roughness = 0.62;
-    mat.envMapIntensity = 0.55;
+    mat.roughness = 0.82;
+    mat.envMapIntensity = 0.4;
     mat.vertexColors = false;
     return mat;
   }
+  const mask = src.roughnessMap;
+  mat.roughnessMap = mat.metalnessMap = null;
+  mat.roughness = 1;
   mat.side = THREE.DoubleSide; // skirts and sleeves are open cloth
   mat.vertexColors = true;
   mat.envMapIntensity = 0.9;
+  mat.normalScale.set(0.9, 0.9);
   const uniforms = {
-    dyeTop: { value: new THREE.Color(look.top ?? '#ffffff') },
-    dyeBottom: { value: new THREE.Color(look.bottom ?? '#ffffff') },
+    dyeMask: { value: mask },
+    dyeTop: { value: new THREE.Color(look.top ?? '#d8d4ca') },
+    dyeBottom: { value: new THREE.Color(look.bottom ?? '#8d8478') },
     dyeSkin: { value: new THREE.Color(look.skin ?? '#ffffff') },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 dyeTop;\nuniform vec3 dyeBottom;\nuniform vec3 dyeSkin;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D dyeMask;\nuniform vec3 dyeTop;\nuniform vec3 dyeBottom;\nuniform vec3 dyeSkin;\nvec3 kind;\nfloat wet;')
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
-        {
-          float eye = step(0.9, min(vColor.r, min(vColor.g, vColor.b)));
-          vec3 k = vColor.rgb * (1.0 - eye);
-          float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-          float lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
-          float grey = 1.0 - smoothstep(0.12, 0.35, (hi - lo) / (hi + 0.02));
-          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), dyeTop, k.r) * mix(vec3(1.0), dyeBottom, k.g), grey);
-          diffuseColor.rgb *= mix(vec3(1.0), dyeSkin, k.b) * (1.0 - 0.2 * eye);
-        }`,
+        kind = texture2D(dyeMask, vMapUv).rgb;
+        wet = step(0.9, min(vColor.r, min(vColor.g, vColor.b)));
+        // Cloth was washed to a mid grey (0.72 on screen, 0.48 in light): undo that, then dye.
+        diffuseColor.rgb *= mix(vec3(1.0), dyeTop * 2.0, kind.r) * mix(vec3(1.0), dyeBottom * 2.0, kind.g);
+        diffuseColor.rgb *= mix(vec3(1.0), dyeSkin, kind.b);`,
       )
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 0.5, vColor.b);\nfloat wet = step(0.9, min(vColor.r, min(vColor.g, vColor.b)));\nroughnessFactor = mix(roughnessFactor, 0.06, wet);\nfloat flesh = vColor.b * (1.0 - wet);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(0.88, 0.52, kind.b), 0.08, wet);')
       // Light bleeds through skin: the edge of a shadow glows red instead of going grey.
       .replace(
         '#include <lights_fragment_end>',
@@ -116,8 +140,8 @@ function dyed(src: THREE.MeshStandardMaterial, look: HumanLook) {
         {
           float nl = dot(normal, directionalLights[0].direction);
           float bleed = smoothstep(-0.35, 0.05, nl) * smoothstep(0.5, 0.0, nl);
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.28, 0.16) * directionalLights[0].color * bleed * 0.045 * flesh;
-          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.06, 0.99, 0.95), flesh);
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.28, 0.16) * directionalLights[0].color * bleed * 0.045 * kind.b;
+          reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.06, 0.99, 0.95), kind.b);
         }
         #endif`,
       );
@@ -139,7 +163,17 @@ export class Human {
   pose?: (human: Human) => void;
   gait: Gait = 'Walk';
   private mixer: THREE.AnimationMixer;
-  private act: Record<'Idle' | 'Wave' | 'Run' | Gait, THREE.AnimationAction>;
+  private act: Record<'Wave' | 'Run' | Gait, THREE.AnimationAction>;
+  /** Moods played so far, with their present share. */
+  private moods = new Map<Mood, { a: THREE.AnimationAction; w: number }>();
+  /** What they do while standing still. */
+  mood: Mood = 'Idle';
+  /** 0..1: talking, moves the mouth. */
+  speaking = 0;
+  private voice = Math.random() * 100;
+  private stride: Record<Gait | 'Run', number>;
+  private paces: Record<Gait | 'Run', number>;
+  private size: number;
   private bones = new Map<string, THREE.Object3D>();
   private near: THREE.Object3D[] = [];
   private far: THREE.Object3D[] = [];
@@ -159,7 +193,7 @@ export class Human {
   private lids?: THREE.SkinnedMesh;
   private blinkIn = 1 + Math.random() * 4;
 
-  constructor(gltf: GLTF, look: HumanLook) {
+  constructor(gltf: GLTF, look: HumanLook, private clips: THREE.AnimationClip[]) {
     const model = SkeletonUtils.clone(gltf.scene);
     const cache = new Map<THREE.Material, THREE.Material>();
     model.updateMatrixWorld(true);
@@ -184,6 +218,11 @@ export class Human {
       mesh.visible = !far;
       if (mesh.morphTargetInfluences?.length) this.lids = mesh;
     });
+    this.size = SIZE[look.model];
+    model.scale.setScalar(this.size);
+    const sex = look.model[0] as 'm' | 'w';
+    this.stride = STRIDES[sex];
+    this.paces = PACES[sex];
     this.root.add(model);
     this.height = 1.7;
     const head = this.bones.get('head');
@@ -194,18 +233,18 @@ export class Human {
     }
 
     this.mixer = new THREE.AnimationMixer(model);
-    const action = (name: string) => {
-      const clip = THREE.AnimationClip.findByName(gltf.animations, name);
-      if (!clip) throw new Error(`Animation clip ${name} missing`);
-      const a = this.mixer.clipAction(clip);
-      a.play();
-      a.setEffectiveWeight(0);
-      return a;
-    };
-    this.act = { Idle: action('Idle'), Wave: action('Wave'), Run: action('Run'), Walk: action('Walk'), Phone: action('Phone'), Pockets: action('Pockets') };
-    this.act.Idle.time = Math.random() * this.act.Idle.getClip().duration; // nobody breathes in sync
+    this.act = { Wave: this.action('Wave'), Run: this.action('Run'), Walk: this.action('Walk'), Phone: this.action('Phone'), Pockets: this.action('Pockets') };
+    if (Math.random() < 0.3) this.mood = 'Look';
     for (const k of ['Walk', 'Run', 'Phone', 'Pockets'] as const) this.act[k].setEffectiveTimeScale(0); // driven by distance walked
     this.update(0, 0);
+  }
+
+  private action(name: string) {
+    const clip = THREE.AnimationClip.findByName(this.clips, name) ?? THREE.AnimationClip.findByName(this.clips, 'Idle');
+    const a = this.mixer.clipAction(clip!);
+    a.play();
+    a.setEffectiveWeight(0);
+    return a;
   }
 
   private worn = new Map<string, THREE.Object3D>();
@@ -280,6 +319,13 @@ export class Human {
       if (this.blinkIn < -0.16) this.blinkIn = Math.random() < 0.15 ? 0.12 : 1.8 + Math.random() * 4.5;
       this.lids.morphTargetInfluences![0] = this.blinkIn < 0 ? Math.sin((Math.min(0.16, -this.blinkIn) / 0.16) * Math.PI) ** 0.7 : 0;
     }
+    if (this.lids?.visible && this.lids.morphTargetInfluences!.length > 1) {
+      // Syllables: the mouth opens and shuts four or five times a second, with pauses.
+      this.voice += dt;
+      const v = this.voice;
+      const say = Math.max(0, Math.sin(v * 27) * 0.5 + Math.sin(v * 17.3 + 1) * 0.5) * THREE.MathUtils.smoothstep(Math.sin(v * 1.9) + Math.sin(v * 0.73), -0.5, 0.2);
+      this.lids.morphTargetInfluences![1] = say * this.speaking;
+    }
     const k = 1 - Math.exp(-dt * 9);
     const moving = THREE.MathUtils.smoothstep(speed, 0.05, 0.7);
     const running = THREE.MathUtils.smoothstep(speed, RUN_FROM, RUN_FULL);
@@ -292,10 +338,10 @@ export class Human {
 
     // Slower people take shorter steps as well as fewer. A short step is the recorded one eased towards standing, so the
     // feet still move exactly as fast as the ground.
-    const size = this.height / 1.77;
-    const pace = THREE.MathUtils.lerp(PACE[this.gait], PACE.Run, this.running) * size;
+    const size = this.size;
+    const pace = THREE.MathUtils.lerp(this.paces[this.gait], this.paces.Run, this.running) * size;
     this.step += (THREE.MathUtils.clamp((speed / pace) ** 0.4, 0.6, 1) - this.step) * (dt ? k : 1);
-    const stride = THREE.MathUtils.lerp(STRIDE[this.gait], STRIDE.Run, this.running) * size * this.step;
+    const stride = THREE.MathUtils.lerp(this.stride[this.gait], this.stride.Run, this.running) * size * this.step;
     const was = this.phase;
     this.phase = (this.phase + (speed * dt) / stride) % 1;
     if (this.onStep && speed > 0.3 && Math.floor(was * 2) !== Math.floor(this.phase * 2)) this.onStep(this.running);
@@ -303,7 +349,15 @@ export class Human {
     const a = this.act;
     const going = this.moving * this.step;
     const still = 1 - going;
-    a.Idle.setEffectiveWeight(still * (1 - this.waving));
+    if (!this.moods.has(this.mood)) {
+      const m = this.action(this.mood);
+      m.time = Math.random() * m.getClip().duration; // nobody breathes in sync
+      this.moods.set(this.mood, { a: m, w: this.moods.size ? 0 : 1 });
+    }
+    let sum = 0;
+    const ease = dt ? 1 - Math.exp(-dt * 3.5) : 1;
+    for (const [name, m] of this.moods) sum += m.w += ((name === this.mood ? 1 : 0) - m.w) * (this.moods.size > 1 ? ease : 1);
+    for (const m of this.moods.values()) m.a.setEffectiveWeight((m.w / (sum || 1)) * still * (1 - this.waving));
     a.Wave.setEffectiveWeight(still * this.waving);
     for (const g of ['Walk', 'Phone', 'Pockets'] as const) {
       a[g].setEffectiveWeight(g === this.gait ? going * (1 - this.running) : 0);

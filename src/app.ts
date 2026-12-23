@@ -7,14 +7,18 @@ import { Pacer, Post, type Quality } from './core/post';
 import { PEOPLE, type Person } from './data/people';
 import { Sound, engineOf } from './core/sound';
 import { OUTFITS, type Outfit } from './data/outfits';
+import { GARAGE } from './data/garage';
 import { Drive, HANDLING } from './entities/drive';
+import { twoWheels, type Kind } from './entities/vehicles';
 import { Evicted } from './entities/evicted';
 import { HumanLibrary } from './entities/humans';
 import { Npc } from './entities/npc';
-import { Pedestrians } from './entities/pedestrians';
+import { Hangouts } from './entities/hangouts';
+import { Pedestrians, dressed } from './entities/pedestrians';
 import { Player } from './entities/player';
 import { shades } from './entities/shades';
-import { Cows, Traffic, type Vehicle } from './entities/traffic';
+import { Animals } from './entities/animals';
+import { Traffic, type Vehicle } from './entities/traffic';
 import { Colliders } from './world/colliders';
 import { Geo, inflate, mapUrl, type Landmark } from './world/geo';
 import { FRONT, Landmarks } from './world/landmarks';
@@ -42,6 +46,7 @@ type Mode = 'loading' | 'intro' | 'transition' | 'play';
 const MEET_RADIUS = 4.5;
 const MET_KEY = 'poc.met';
 const OUTFIT_KEY = 'poc.outfit';
+const GARAGE_KEY = 'poc.garage';
 
 /** Phones and tablets: show the thumb-stick and spend less on pixels and shadows. */
 const COARSE = matchMedia('(pointer: coarse)').matches;
@@ -125,8 +130,9 @@ export class App {
   private step = 0;
   private npcs: Npc[] = [];
   private traffic?: Traffic;
-  private cows?: Cows;
+  private animals?: Animals;
   private pedestrians?: Pedestrians;
+  private hangouts?: Hangouts;
   private humans = new HumanLibrary();
   private sea?: Sea;
   private nearest: Npc | null = null;
@@ -185,6 +191,7 @@ export class App {
     this.ui.onOffer(() => this.offer());
     this.ui.onSky(() => this.toggleSky());
     this.ui.outfits(OUTFITS, this.outfit.id, (o) => void this.changeOutfit(o), (open) => (this.dressing = open));
+    this.ui.garage(GARAGE, this.ownKind, (k) => this.chooseVehicle(k));
     this.ui.onSound(() => this.sound.toggle(), this.sound.muted);
     const pin = document.createElement('div');
     pin.innerHTML = '<div class="pin"><span></span><i></i></div>';
@@ -233,7 +240,7 @@ export class App {
     // Fetch the people models while the city is being built.
     let peopleProgress = 0;
     const peopleReady = this.humans.preload(
-      [this.outfit.look.model, ...PEOPLE.map((p) => p.look.model), ...Pedestrians.models, ...Traffic.models],
+      [this.outfit.look.model, ...PEOPLE.map((p) => p.look.model), ...(COARSE ? [] : Pedestrians.models), ...Traffic.models],
       (f) => (peopleProgress = f),
     );
     peopleReady.catch(() => {}); // surfaced when awaited below
@@ -287,10 +294,13 @@ export class App {
         await peopleReady;
         const { colliders, streets, spawn } = this;
         this.signals = new Signals(this.materials, colliders, streets);
-        this.cows = new Cows(SEED + 2, this.materials, this.cowSpots());
+        this.animals = new Animals(SEED + 2, streets, colliders);
+        await this.animals.load(this.lite ? 2 : COARSE ? 4 : 8);
+        this.animals.scatter(spawn.x, spawn.z);
         this.traffic = new Traffic(SEED + 1, this.materials, this.humans, this.signals, streets, this.lite ? 0.3 : COARSE ? 0.7 : 1);
         const c = Math.cos(spawn.heading);
         const n = Math.sin(spawn.heading);
+        if (GARAGE[this.ownKind]) this.traffic.choose(this.ownKind);
         this.traffic.park(spawn.x + c * 1.7 + n * 1.2, spawn.z - n * 1.7 + c * 1.2, spawn.heading + 1.2);
         this.metro = new Metro(this.materials, colliders, this.geo.meta.metro, this.streets, (x, z) => (!this.city.has(x, z) ? 'unknown' : this.city.ground(x, z) === Ground.Road || !this.city.open(x, z) || colliders.blocked(x, z, 0.4) ? 'taken' : 'free'));
         this.boards = new Signboards(this.renderer);
@@ -298,7 +308,7 @@ export class App {
         this.traffic.spare = (x, z, r) => this.city.has(x, z) && this.city.ground(x, z) !== Ground.Road && !colliders.blocked(x, z, r);
         this.metro.settle(spawn.x, spawn.z, this.lite ? 200 : 500);
         this.traffic.scatter(spawn.x, spawn.z);
-        this.scene.add(this.signals.group, this.traffic.group, this.cows.group, this.metro.group, this.boards.mesh, this.stops.group);
+        this.scene.add(this.signals.group, this.traffic.group, this.animals.group, this.metro.group, this.boards.mesh, this.stops.group);
         this.follow.colliders = colliders;
         this.map.build(this.city, this.geo, streets);
         this.player = new Player(this.dress(), new THREE.Vector3(spawn.x, terrain.height(spawn.x, spawn.z), spawn.z), colliders);
@@ -315,7 +325,9 @@ export class App {
         this.ui.setMet(this.metCount(), PEOPLE.length);
         this.pedestrians = new Pedestrians(this.humans, SEED + 3, this.lite ? 5 : COARSE ? 12 : 22, streets, colliders);
         this.pedestrians.scatter(spawn.x, spawn.z);
-        this.scene.add(this.pedestrians.group);
+        this.hangouts = new Hangouts(this.humans, SEED + 5, this.lite ? 5 : COARSE ? 12 : 26, colliders, (x, z, r) => this.city.greenery.stands(x, z, r), (x, z) => this.city.ground(x, z), this.stops, dressed);
+        this.hangouts.scatter(spawn.x, spawn.z);
+        this.scene.add(this.pedestrians.group, this.hangouts.group);
         this.lift = new Lift(this.npcs, this.pedestrians, this.geo, colliders);
       }],
       ['Lighting the streets…', async () => {
@@ -344,6 +356,29 @@ export class App {
     return h;
   }
 
+  private ownKind = (localStorage.getItem(GARAGE_KEY) as Kind | null) ?? 'scooty';
+
+  /** Another vehicle of one's own: brought round to where one stands. */
+  private chooseVehicle(kind: Kind) {
+    this.ownKind = kind;
+    localStorage.setItem(GARAGE_KEY, kind);
+    const t = this.traffic;
+    if (!t || !this.player || t.mine.kind === kind) return;
+    this.leaveRide();
+    t.choose(kind);
+    const [x, z] = [this.player.position.x, this.player.position.z];
+    this.bringRound(x, z, this.follow.yaw + Math.PI);
+    this.ui.toast(`Your ${GARAGE[kind]!.name} is here`);
+  }
+
+  /** Parks the player's vehicle beside a spot, wherever there is room for it. */
+  private bringRound(x: number, z: number, heading: number) {
+    const two = twoWheels(this.traffic!.mine.kind);
+    const off = two ? 2.2 : 3.2;
+    const b = this.freeSpot(x + Math.cos(heading) * off, z - Math.sin(heading) * off, two ? 0.6 : 1.7);
+    this.traffic!.park(b.x, b.z, heading + (two ? 0.6 : 0));
+  }
+
   private async changeOutfit(o: Outfit) {
     this.outfit = o;
     localStorage.setItem(OUTFIT_KEY, o.id);
@@ -354,18 +389,6 @@ export class App {
     this.player.become(this.dress());
     this.scene.add(this.player.object);
     this.player.character.wave();
-  }
-
-  private cowSpots(): Array<[number, number]> {
-    const { x, z } = this.spawn;
-    const near = [...this.streets.within(x - 160, z - 160, x + 160, z + 160)].filter((e) => this.streets.length[e] > 20);
-    const p = { x: 0, z: 0, dx: 0, dz: 0 };
-    return [3, 11].map((k) => {
-      const e = near[(k * 7) % near.length];
-      this.streets.sample(e * 2, this.streets.length[e] / 2, p);
-      const off = this.streets.width[e] / 2 - 0.4;
-      return [p.x + p.dz * off, p.z - p.dx * off];
-    });
   }
 
   private facingStreet(x: number, z: number) {
@@ -491,10 +514,11 @@ export class App {
       this.player.teleport(p.x, p.z, heading);
       this.traffic!.scatter(p.x, p.z);
       this.pedestrians!.scatter(p.x, p.z);
+      this.hangouts!.scatter(p.x, p.z);
+      this.animals!.scatter(p.x, p.z);
       this.settle();
       // The scooty comes along.
-      const b = this.freeSpot(p.x + Math.cos(heading) * 2.2, p.z - Math.sin(heading) * 2.2, 0.6);
-      this.traffic!.park(b.x, b.z, heading + 0.6);
+      this.bringRound(p.x, p.z, heading);
       this.metro.settle(p.x, p.z, 450);
       this.follow.yaw = heading + Math.PI;
       this.follow.pitch = -0.03;
@@ -575,6 +599,7 @@ export class App {
     this.stops?.update(here.x, here.z);
     this.sea?.update(this.t, here.x, here.z);
     this.signals?.update(dt, here.x, here.z);
+    this.hangouts?.update(dt, this.camera, here);
     this.pedestrians?.update(dt, this.mode === 'play' ? this.focus : null, this.camera, here);
     this.evicted = this.evicted.filter((e) => {
       const stay = e.update(dt, this.focus, this.camera);
@@ -596,7 +621,7 @@ export class App {
     // After the player has moved, so that a vehicle, its rider and the camera are all drawn where they are now.
     this.camera.updateMatrixWorld();
     this.traffic?.update(dt, this.onRoad(), this.camera, this.mode === 'intro' ? this.introLook : this.focus);
-    this.cows?.update(dt, this.t);
+    this.animals?.update(dt, this.t, this.camera, here);
     if (this.player) {
       for (const npc of this.npcs) npc.update(dt, this.focus, this.camera);
       if (this.mode !== 'play') this.player.character.update(dt, 0);
@@ -617,7 +642,7 @@ export class App {
 
   /** Everyone drivers have to look out for. */
   private onRoad() {
-    const list: Array<{ x: number; z: number }> = this.cows ? this.cows.positions : [];
+    const list: Array<{ x: number; z: number }> = this.animals ? this.animals.positions : [];
     if (this.player && !this.drive && !this.aboard && this.player.position.y < 2) list.push(this.player.position);
     list.push(...(this.traffic?.strays() ?? []));
     return list;
@@ -732,7 +757,7 @@ export class App {
       me: { x: f.x, z: f.z, heading },
       view: Math.atan2(dir.x, dir.z),
       vehicles: traffic!.vehicles.filter((v) => v !== this.drive?.vehicle && !v.own && !v.parked).map((v) => ({ ...traffic!.place(v), length: traffic!.fleet(v).length, kind: v.kind })),
-      scooty: this.drive?.vehicle.own ? null : { x: traffic!.scooty.free!.x, z: traffic!.scooty.free!.z },
+      scooty: this.drive?.vehicle.own ? null : { x: traffic!.mine.free!.x, z: traffic!.mine.free!.z },
       people: this.npcs.filter((n) => !n.riding).map((n) => ({ id: n.person.id, name: n.person.name, role: n.person.role, met: this.met.has(n.person.id), x: n.position.x, z: n.position.z })),
     };
   }
@@ -767,7 +792,7 @@ export class App {
       this.ui.toast(traffic.summon(stop) ? `${stop.name}: a bus is on its way` : `${stop.name}: buses pass here`);
     }
     const v = this.nearVehicle();
-    if (v) return { label: v.own ? 'Ride your scooty' : `Take the ${HANDLING[v.kind].name}`, run: () => this.takeVehicle(v) };
+    if (v) return { label: v.own ? `${twoWheels(v.kind) ? 'Ride' : 'Drive'} your ${GARAGE[v.kind]?.name ?? HANDLING[v.kind].name}` : `Take the ${HANDLING[v.kind].name}`, run: () => this.takeVehicle(v) };
     const s = this.metro.entrance(p.x, p.z);
     if (s) return {
       label: `Take the metro from ${s.name}`,
@@ -1188,7 +1213,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     this.follow.distance = kind.distance;
     this.follow.pitch = 0.2;
     this.sound.startEngine(engineOf(v.kind));
-    this.ui.setRide('riding', v.own || v.kind === 'scooter' ? 'Get off' : 'Get out', 'drive');
+    this.ui.setRide('riding', twoWheels(v.kind) ? 'Get off' : 'Get out', 'drive');
   }
 
   private getOff() {
@@ -1353,7 +1378,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   /** Read-only state for automated checks. */
   snapshot() {
     const p = this.player ? this.focus : this.spawn;
-    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, mine: this.traffic?.mine.kind, hanging: this.hangouts?.count ?? 0, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
   }
 
   private metCount() {

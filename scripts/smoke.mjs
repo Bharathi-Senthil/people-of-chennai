@@ -119,6 +119,14 @@ try {
   await page.keyboard.press('KeyT');
   check(await page.locator('#day').isHidden(), 'and T closes it');
 
+  // People stand about; the garage brings another vehicle round.
+  check((await poc()).hanging > 0, `people are hanging out nearby (${(await poc()).hanging})`);
+  await page.click('#style-btn');
+  await page.click('#garage [data-kind="bike"]');
+  check((await poc()).mine === 'bike', 'the garage swaps the scooty for a motorbike');
+  await page.click('#garage [data-kind="scooty"]');
+  await page.click('#style .close');
+
   // Stand beside whatever is nearest on the road, take it, drive it, and get out.
   await page.evaluate(() => window.__poc('beside'));
   await page.keyboard.press('KeyF');

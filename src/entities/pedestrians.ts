@@ -4,11 +4,20 @@ import { SKIN } from '../data/people';
 import type { Colliders } from '../world/colliders';
 import { Road, type Streets } from '../world/streets';
 import { terrain } from '../world/terrain';
-import { MODELS, type Gait, type Human, type HumanLibrary, type ModelId } from './humans';
+import { MODELS, type Gait, type Human, type HumanLibrary, type HumanLook, type ModelId } from './humans';
 
-/** Cloth dyes seen on any Chennai street. */
-const TOPS = ['#A3123A', '#0F6B5C', '#D9961A', '#2B4C9B', '#7B2C8F', '#C2477A', '#2F7D3B', '#B5522B', '#E6DFCF', '#3A3F47', '#5FA3B8'];
-const BOTTOMS = ['#1E5B3A', '#7A1636', '#C08A1E', '#28304A', '#6B4A2E'];
+/** Everyday clothes by who wears them. Office shirts are pale, sarees deep, kurtis bright, tees faded. */
+const SHIRTS = ['#dfe3e6', '#a9bccb', '#c9b98f', '#8d9aa5', '#b7a6a0', '#7f95a8', '#cfc9ba', '#93836b', '#6f7f74'];
+const SAREES = ['#8f1f3c', '#1f5f55', '#a8641c', '#2d3f73', '#66325f', '#94483a', '#3f6640', '#b08a34', '#8c3f5f', '#4e6b7a'];
+const KURTIS = ['#6d3a78', '#2f6e74', '#b06a34', '#93354f', '#4f7a4a', '#3c5487', '#b89a3e', '#a05a6c', '#4a4550'];
+const TEES = ['#5f6b74', '#7a4a42', '#48604f', '#a89a7d', '#39404a', '#7d8fa0', '#8a6f4c', '#c4bfb2'];
+const PLAIN = ['#e0d4b4', '#c98f3f', '#2f5a4a', '#d9d2c4', '#7a2f45', '#2b3350', '#c9a4a0'];
+
+/** Someone dressed at random, but believably. */
+export function dressed(rng: Rng, model: ModelId): HumanLook {
+  const list = /saree/.test(model) ? SAREES : /kurti|hijab/.test(model) ? KURTIS : /tee|lungi|w-shirt/.test(model) ? TEES : model === 'm-veshti' ? ['#f1ece0', '#f1ece0', '#dfe0dc', '#d9cfae'] : SHIRTS;
+  return { model, skin: rng.pick(SKIN), top: rng.pick(list), bottom: rng.pick(PLAIN) };
+}
 const NEAR = 38;
 const FAR = 120;
 
@@ -40,7 +49,7 @@ export class Pedestrians {
     const rng = (this.rng = new Rng(seed));
     this.group.name = 'pedestrians';
     for (let i = 0; i < crowd; i++) {
-      const human = lib.create({ model: rng.pick(MODELS), skin: rng.pick(SKIN), top: rng.pick(TOPS), bottom: rng.pick(BOTTOMS) });
+      const human = lib.create(dressed(rng, rng.pick(MODELS.filter((m) => lib.has(m)))));
       human.gait = rng.pick<Gait>(['Walk', 'Walk', 'Walk', 'Pockets', 'Phone']);
       const speed = rng.range(0.9, 1.35);
       this.walkers.push({ human, d: -1, s: 0, side: 1, speed, current: speed, phase: i % 4, pending: 0, stuck: 0 });
@@ -57,7 +66,7 @@ export class Pedestrians {
     this.streets.sample(w.d, s, this.p);
     const width = this.streets.width[e];
     const c = this.streets.cls[e];
-    const off = (width / 2 + (c <= Road.Tertiary ? 1.35 : c <= Road.Unclassified ? 0.45 : -0.5)) * w.side;
+    const off = (width / 2 + (c <= Road.Tertiary ? 1.35 : -0.65)) * w.side;
     this.p.x += this.p.dz * off;
     this.p.z -= this.p.dx * off;
     return this.p;

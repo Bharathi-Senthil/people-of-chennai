@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Shrinks the GLBs from build_people.py for the web: a lighter copy of each mesh for people further away
+// Shrinks the GLBs from build_cast.py for the web: a lighter copy of each mesh for people further away
 // (nodes "person_far" / "hair_far"), WebP textures, and quantised, meshopt-compressed geometry and motion.
 // Usage: node scripts/people/optimise.mjs <dir of raw .glb files> [outDir=public/models/people]
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
@@ -37,7 +37,7 @@ for (const file of readdirSync(src).filter((f) => f.endsWith('.glb'))) {
       for (const sem of copy.listSemantics()) copy.setAttribute(sem, prim.getAttribute(sem).clone());
       copy.setIndices(prim.getIndices().clone());
       far.addPrimitive(copy);
-      simplifyPrimitive(copy, { simplifier: MeshoptSimplifier, ratio: isHair ? 0.4 : 0.16, error: isHair ? 0.02 : 0.012 });
+      simplifyPrimitive(copy, { simplifier: MeshoptSimplifier, ratio: isHair ? 0.4 : 0.2, error: isHair ? 0.02 : 0.012 });
     }
     far.setWeights([]);
     const farNode = doc.createNode(`${node.getName()}_far`).setMesh(far).setSkin(node.getSkin());
@@ -45,7 +45,8 @@ for (const file of readdirSync(src).filter((f) => f.endsWith('.glb'))) {
     stats.push(`${node.getName()} ${count(mesh)}/${count(far)}`);
   }
   await doc.transform(
-    textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 82, effort: 5 }),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 84, effort: 5, slots: /baseColor/ }),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 72, effort: 5, slots: /normal|metallic/ }),
     prune({ keepAttributes: true }),
     meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 14, quantizeTexcoord: 14, quantizeWeight: 8 }),
   );

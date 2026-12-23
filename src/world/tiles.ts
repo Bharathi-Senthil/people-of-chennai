@@ -167,7 +167,7 @@ export class City {
         if (!t || !t.wanted || t.detail) continue;
         t.detail = this.build(m.meshes, false);
         this.group.add(t.detail);
-        this.greenery.add(m.key, m.trees, m.lamps, this.colliders, m.walls);
+        this.greenery.add(m.key, m.trees, m.lamps, this.colliders, m.walls, m.props);
         for (const o of t.base.children) if (o.name === 'canopy') o.visible = false;
       }
     }

@@ -936,7 +936,7 @@ const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo
 /** Life on the sand: snack stalls in rows, umbrellas, boats by the water. */
 function beach(b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo, deep: number, long: number) {
   const rng = new Rng(77);
-  const canopy = ['#E63946', '#FFBE0B', '#3A86FF', '#06D6A0', '#F15BB5', '#8338EC'];
+  const canopy = ['#46698c', '#5f7f9a', '#8f3d38', '#b08a3c', '#4c6f58', '#8a8478'];
   for (let i = 0; i < long / 7; i++) {
     const z = m.z - long / 2 + i * 7 + rng.range(-1, 1);
     for (const row of [0, 1]) {
@@ -944,7 +944,7 @@ function beach(b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo, deep: number
       const x = geo.coast(z) - deep - row * 9 + rng.range(-1, 1);
       const at = new THREE.Matrix4().makeRotationY(Math.PI / 2 + (row ? Math.PI : 0) + rng.range(-0.1, 0.1)).setPosition(x, 0, z);
       const k = rng.pick(canopy);
-      b.add(boxAt(2.6, 0.95, 1.1, 0, 0, 0.3), rng.pick(['#2f6f4f', '#2f5fa3', '#b04a35', '#d9a53a']), 'flat', at).add(boxAt(2.8, 0.07, 1.3, 0, 0.95, 0.3), '#cfd2d5', 'metal', at);
+      b.add(boxAt(2.6, 0.95, 1.1, 0, 0, 0.3), rng.pick(['#4c6657', '#4a5f7d', '#8f5140', '#a38346', '#77675a']), 'flat', at).add(boxAt(2.8, 0.07, 1.3, 0, 0.95, 0.3), '#cfd2d5', 'metal', at);
       for (const [px, pz] of [[-1.35, -0.8], [1.35, -0.8], [-1.35, 1.0], [1.35, 1.0]]) b.add(cylAt(0.03, 0.03, 2.3, px, 0, pz, 6), '#6d7074', 'metal', at);
       b.add(new THREE.BoxGeometry(3.3, 0.05, 2.6).rotateX(-0.12).translate(0, 2.38, 0.1), k, 'canvas', at);
       for (let j = 0; j < 6; j++) b.add(boxAt(3.3 / 6 - 0.03, 0.26, 0.03, -1.65 + (3.3 / 6) * (j + 0.5), 2.0, 1.38), j % 2 ? '#ffffff' : k, 'canvas', at);

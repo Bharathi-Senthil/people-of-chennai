@@ -28,10 +28,12 @@ zoom, **click** the ground to walk there, **click a person** or press **E** near
 them to open their card, **Esc** to close. The "Met" chip (top right) lists
 everyone and can take you to them.
 
-**Riding and driving:** your teal scooty waits beside you and comes along when you travel. Stand beside it, or any auto,
+**Riding and driving:** your scooty waits beside you and comes along when you travel. Stand beside it, or any auto,
 scooter, car or bus in the traffic, and press **F** to take it (a stranger will have something to say). **W** goes, **S** brakes and reverses, **A/D** steer, **Space** is the
 handbrake, **H** sounds the horn, **V** switches between chase and driver's views, and
 **F** gets out. On touch screens use the buttons and the thumb-stick: up to go, sideways to steer, back to brake.
+
+**Your own ride:** the shirt button also holds your garage: Activa, Dio, Splendor, Swift or Innova.
 
 **Lifts:** stop beside someone on the scooty and press **R** to offer a ride; they say where they are going.
 
@@ -71,7 +73,7 @@ Light comes from one sun and a photographed sky. `core/post.ts` finishes each fr
 blur, film curve), and its `Pacer` lowers resolution, then effects, when a device can't keep up. Add `?quality=0`,
 `1` or `2` to the address to fix the level.
 
-People are MakeHuman bodies moved by recorded human motion; idle, walk and run blend by speed, and steps advance
+People are photographed avatars from Microsoft's Rocketbox library, toned and dressed for Chennai, moved by recorded human motion; idle, walk and run blend by speed, and steps advance
 with distance so feet don't slide. Traffic follows a car-following model with signals. See [CREDITS.md](CREDITS.md).
 
 ```
@@ -127,21 +129,20 @@ stay under the ODbL and the OpenStreetMap credit must stay visible.
 
 ### Rebuilding the people
 
-`public/models/people/` holds ten people (about 8.4 MB), each with a near mesh, a far mesh and six clips. You only
-need this to change them:
+`public/models/people/` holds nineteen people (about 11 MB with their motion), each with a near and a far mesh; men share one file of motion,
+women another. You only need this to change them:
 
-1. Python with `bpy`, `numpy` and `pillow`; the [MPFB](https://static.makehumancommunity.org/mpfb.html) extension
-   installed as `bl_ext.user_default.mpfb`.
-2. A work folder with `mhdata/` (the unpacked `makehuman_system_assets_cc0.zip`) and `bvh/` (100STYLE recordings, and `35_01.bvh`, `35_20.bvh` from the
-   CMU library).
-3. `python scripts/people/build_people.py <work> <raw>` then `node scripts/people/optimise.mjs <raw>`.
+1. Python with `bpy`, `numpy` and `pillow`, and a clone of [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (several GB; a
+   sparse checkout of the avatars named in `CAST` and the motions named in `MOTION` is enough).
+2. `python scripts/people/build_cast.py <rocketbox>/Assets <work> people`, the same with `motion` and with `animals`.
+3. `node scripts/people/optimise.mjs <work>/glb` and `node scripts/people/optimise.mjs <work>/animals public/models/animals`.
 
-Textures: `python scripts/build-surfaces.py <ambientCG folders> <sky.hdr> public/textures`.
+Leaves: `python scripts/build-leaves.py`. Textures: `python scripts/build-surfaces.py <ambientCG folders> <sky.hdr> public/textures`.
 
 ### Adding a person
 
 Append to `PEOPLE` in `src/data/people.ts`. `look.model` picks an outfit
-(`m-tee`, `m-veshti`, `w-saree`, `w-kurti`, …) with optional `top` and `bottom` cloth dyes and a `skin` tone. `spot` is a real
+(`m-tee`, `m-veshti`, `w-saree`, `w-kurti`, … see `MODELS` in `src/entities/humans.ts`) with optional `top` and `bottom` cloth dyes and a `skin` tone. `spot` is a real
 latitude and longitude with the name of the place; they stand on the nearest free ground.
 
 ## Claude Code skill
@@ -155,7 +156,5 @@ only the written spec is committed.
 ## Roadmap
 
 - Real profiles from a backend (the schema mirrors a typical `profiles` table)
-- Footstep audio per surface (road, sand, grass), ambient sea and traffic sound
 - Rooms behind shop windows
-- Mapped building heights and names of public buildings; flyovers above ground level
-- Day/night cycle with lit windows; Margazhi kolams on doorsteps
+- Names of public buildings; flyovers above ground level

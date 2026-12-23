@@ -34,7 +34,7 @@ export interface Person {
 }
 
 /** Skin tone variations, multiplied into each model's own skin. */
-export const SKIN = ['#ffffff', '#f3e6da', '#e2cdbb', '#fff4e6', '#d3b8a3', '#ead8c8'];
+export const SKIN = ['#ffffff', '#f4e9e2', '#e6d4c8', '#fff8f0', '#d9c4b6', '#efe0d6'];
 
 export const PEOPLE: Person[] = [
   {
@@ -117,7 +117,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', x: '#' },
     note: { text: 'Bring me your broken radio. I will bring the soldering iron.', emoji: '🔧' },
     archetype: 'maker',
-    look: { model: 'm-casual', skin: SKIN[1] },
+    look: { model: 'm-checks' },
     spot: { at: [12.9092, 80.2235], place: 'ELCOT, Sholinganallur' },
     sample: true,
   },
@@ -130,7 +130,7 @@ export const PEOPLE: Person[] = [
     skills: ['Field research', 'Accessibility', 'Tamil UX writing'],
     links: { linkedin: '#' },
     archetype: 'designer',
-    look: { model: 'w-kurti', top: '#D9961A', skin: SKIN[3] },
+    look: { model: 'w-kurti2', top: '#C98A2B' },
     spot: { at: [13.04135, 80.2368], place: 'Pondy Bazaar' },
     sample: true,
   },
@@ -144,7 +144,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', x: '#' },
     note: { text: 'Playtesting a gully-cricket game. Want to bowl?', emoji: '🏏' },
     archetype: 'developer',
-    look: { model: 'm-shirt' },
+    look: { model: 'm-hero', top: '#6f8fa8' },
     spot: { at: [13.06135, 80.28035], place: 'Chepauk Stadium' },
     sample: true,
   },
@@ -156,7 +156,7 @@ export const PEOPLE: Person[] = [
     skills: ['Children’s books', 'Procreate', 'Lettering'],
     links: { portfolio: '#', x: '#' },
     archetype: 'creative',
-    look: { model: 'w-formal', skin: SKIN[1] },
+    look: { model: 'w-shirt', top: '#6d8f86' },
     spot: { at: [13.0588, 80.2757], place: 'Triplicane High Road' },
     sample: true,
   },
@@ -169,7 +169,7 @@ export const PEOPLE: Person[] = [
     skills: ['Kubernetes', 'Terraform', 'On-call calm'],
     links: { linkedin: '#' },
     archetype: 'developer',
-    look: { model: 'm-office', skin: SKIN[2] },
+    look: { model: 'm-office', top: '#e4e2dc' },
     spot: { at: [12.9893, 80.2512], place: 'TIDEL Park' },
     sample: true,
   },
@@ -183,7 +183,7 @@ export const PEOPLE: Person[] = [
     links: { portfolio: '#', linkedin: '#' },
     note: { text: 'Sketching the mandapam today. Old granite keeps the courtyard cool.', emoji: '✏️' },
     archetype: 'creative',
-    look: { model: 'w-saree', top: '#1C6E72', bottom: '#8C1D40', skin: SKIN[3] },
+    look: { model: 'w-saree2', top: '#1C6E72', bottom: '#8C1D40', skin: SKIN[3] },
     spot: { at: [13.0495, 80.2812], place: 'Vivekananda House' },
     sample: true,
   },
@@ -196,7 +196,7 @@ export const PEOPLE: Person[] = [
     skills: ['Kotlin', 'Flutter', 'Maps'],
     links: { portfolio: '#', linkedin: '#', x: '#' },
     archetype: 'developer',
-    look: { model: 'm-casual', skin: SKIN[4] },
+    look: { model: 'm-shirt', top: '#8b7f9a' },
     spot: { at: [12.8290, 80.0508], place: 'Zoho and Estancia, Kattankulathur' },
     sample: true,
   },

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { Rng } from '../core/rng';
-import { MeshBuilder, limb, loft } from '../world/builder';
 import type { Materials } from '../world/materials';
 import type { Signals } from '../world/signals';
 import { night } from '../core/night';
@@ -8,10 +7,10 @@ import type { BusStop, BusStops } from '../world/busstops';
 import { Road, type Streets } from '../world/streets';
 import { terrain } from '../world/terrain';
 import type { HumanLibrary, HumanLook, ModelId } from './humans';
-import { Fleet, type Kind } from './vehicles';
+import { Fleet, twoWheels, type Kind } from './vehicles';
 
-const TOP: Record<Kind, number> = { auto: 9, bus: 8.5, car: 12, hatch: 11.5, scooter: 10.5, scooty: 10.5 };
-const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, scooter: 2.2, scooty: 2.2 };
+const TOP: Record<Kind, number> = { auto: 9, bus: 8.5, car: 12, hatch: 11.5, suv: 11.5, scooter: 10.5, scooty: 10.5, dio: 11.5, bike: 12 };
+const PULL: Record<Kind, number> = { auto: 1.5, bus: 0.9, car: 1.9, hatch: 1.8, suv: 1.6, scooter: 2.2, scooty: 2.2, dio: 2.4, bike: 2.4 };
 /** How fast one goes on each class of street, as a share of top speed. */
 const PACE = [1, 1, 1, 0.95, 0.85, 0.6, 0.6, 0.45, 0.4, 0.45, 0.3, 0.2];
 /** Vehicles live between these distances from the viewer. */
@@ -19,10 +18,10 @@ const SPAWN_NEAR = 95;
 const SPAWN_FAR = 270;
 const GONE = 330;
 
-const DRIVERS: HumanLook[] = [{ model: 'm-casual' }, { model: 'm-veshti', top: '#b9a071' }];
-const PASSENGERS: HumanLook[] = [{ model: 'w-tee', top: '#7a3f8f' }, { model: 'm-shirt' }];
-const MOTORISTS: HumanLook[] = [{ model: 'm-office' }, { model: 'w-formal' }, { model: 'm-shirt' }];
-const RIDERS: HumanLook[] = [{ model: 'm-tee', top: '#2f6f8f' }, { model: 'm-shirt' }, { model: 'w-tee', top: '#b8433a' }];
+const DRIVERS: HumanLook[] = [{ model: 'm-cap' }, { model: 'm-shirt', top: '#a58f5c' }];
+const PASSENGERS: HumanLook[] = [{ model: 'w-tee', top: '#7a3f8f' }, { model: 'm-checks' }];
+const MOTORISTS: HumanLook[] = [{ model: 'm-office', top: '#dfe0dc' }, { model: 'w-shirt', top: '#8d5a66' }, { model: 'm-black', top: '#51606e' }];
+const RIDERS: HumanLook[] = [{ model: 'm-tee', top: '#2f6f8f' }, { model: 'm-checks' }, { model: 'w-kurti', top: '#a8483f', bottom: '#d6c39a' }];
 const PILLION: HumanLook[] = [{ model: 'm-tee', top: '#c9c2ae' }];
 
 /** Where a vehicle is once it has left its lane: someone is driving it, or it was left there. */
@@ -94,7 +93,10 @@ export class Traffic {
   /** Models the library must have loaded first. */
   static readonly models: ModelId[] = [...DRIVERS, ...PASSENGERS, ...RIDERS, ...PILLION, ...MOTORISTS].map((l) => l.model);
   readonly vehicles: Vehicle[] = [];
-  readonly scooty: Vehicle;
+  /** What the player can own; `mine` is the one in use, the others wait out of sight. */
+  static readonly garage: Kind[] = ['scooty', 'dio', 'bike', 'hatch', 'suv'];
+  private owned = new Map<Kind, Vehicle>();
+  mine!: Vehicle;
   stops?: BusStops;
   private fleets = new Map<Kind, Fleet>();
   private rng: Rng;
@@ -110,23 +112,30 @@ export class Traffic {
     this.rng = new Rng(seed);
     this.group.name = 'traffic';
     const n = (k: number) => Math.max(1, Math.round(k * density));
-    const counts: Array<[Kind, number]> = [['auto', n(15)], ['scooter', n(19) + n(16)], ['hatch', n(11) + n(6)], ['car', n(9) + n(5)], ['bus', n(4)]];
-    counts.push(['scooty', 1]);
-    for (const [kind, count] of counts) {
-      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooter' ? [RIDERS, PILLION] : kind === 'bus' || kind === 'scooty' ? [] : [MOTORISTS];
+    // On the move, and left at the kerb.
+    const counts: Array<[Kind, number, number]> = [
+      ['auto', n(15), 0], ['scooter', n(9), n(8)], ['dio', n(5), n(5)], ['bike', n(10), n(8)], ['hatch', n(8), n(5)], ['car', n(8), n(4)], ['suv', n(4), n(3)], ['bus', n(4), 0], ['scooty', 0, 0],
+    ];
+    for (const [kind, moving, still] of counts) {
+      const own = Traffic.garage.includes(kind);
+      const count = moving + still + (own ? 1 : 0);
+      const looks = kind === 'auto' ? [DRIVERS, PASSENGERS] : kind === 'scooty' || kind === 'bus' ? [] : twoWheels(kind) ? [RIDERS, PILLION] : [MOTORISTS];
       const f = new Fleet(kind, count, materials, this.rng, lib, looks);
       this.fleets.set(kind, f);
       this.group.add(f.group);
       for (let index = 0; index < count; index++) {
-        this.vehicles.push({
+        const v: Vehicle = {
           kind, index, d: -1, s: 0, plan: [], prev: -1, v: 0, a: 0, top: TOP[kind] * this.rng.range(0.82, 1.1), spin: 0, pitch: 0, phase: this.rng.next() * 10,
           steer: 0, off: 2, wait: 0, grown: 0, x: 1e6, z: 1e6, heading: 0,
-        });
+        };
+        this.vehicles.push(v);
+        if (own && index === count - 1) {
+          v.own = true;
+          this.owned.set(kind, v);
+        } else if (index >= moving) v.parked = true;
       }
     }
-    this.scooty = this.vehicles[this.vehicles.length - 1];
-    // Those standing at the kerb: every third scooter and every second car or so.
-    for (const v of this.vehicles) if ((v.kind === 'scooter' && v.index >= n(19)) || (v.kind === 'hatch' && v.index >= n(11)) || (v.kind === 'car' && v.index >= n(9))) v.parked = true;
+    this.mine = this.owned.get('scooty')!;
     // Headlamps on the road: one soft patch of light in front of each vehicle.
     const c = document.createElement('canvas');
     c.width = 64;
@@ -144,14 +153,30 @@ export class Traffic {
     this.beams.frustumCulled = false;
     this.beams.count = 0;
     this.group.add(this.beams);
-    this.scooty.own = true;
+    for (const v of this.owned.values()) this.stow(v);
     this.park(0, 0, 0);
   }
 
-  /** Leaves the player's scooty on its stand somewhere. */
+  private stow(v: Vehicle) {
+    v.free = { x: 1e6, y: 0, z: 1e6, heading: 0, steer: 0, roll: 0, pitch: 0 };
+    this.fleet(v).empty.add(v.index);
+  }
+
+  /** The player picks another vehicle: it stands where the last one stood. */
+  choose(kind: Kind) {
+    const next = this.owned.get(kind);
+    if (!next || next === this.mine) return;
+    const at = this.mine.free;
+    this.stow(this.mine);
+    this.mine = next;
+    if (at) this.park(at.x, at.z, at.heading);
+  }
+
+  /** Leaves the player's own vehicle somewhere, two wheels on the stand. */
   park(x: number, z: number, heading: number) {
-    const s = this.scooty;
-    s.free = { x, y: terrain.height(x, z), z, heading, steer: 0.3, roll: 0.1, pitch: 0 };
+    const s = this.mine;
+    const two = twoWheels(s.kind);
+    s.free = { x, y: terrain.height(x, z), z, heading, steer: two ? 0.3 : 0, roll: two ? 0.1 : 0, pitch: 0 };
     s.v = 0;
     this.fleet(s).empty.add(s.index);
   }
@@ -185,7 +210,7 @@ export class Traffic {
     const { x, z } = this.eye;
     const p = { x: 0, z: 0, dx: 0, dz: 0 };
     const list = [...s.within(x - 95, z - 95, x + 95, z + 95)].filter((e) => s.cls[e] >= Road.Secondary && s.cls[e] <= Road.Living && s.length[e] > 8);
-    const bike = v.kind === 'scooter';
+    const bike = twoWheels(v.kind);
     v.d = -1;
     this.fleet(v).empty.add(v.index);
     v.free = { x: 1e6, y: 0, z: 1e6, heading: 0, steer: bike ? 0.35 : 0, roll: bike ? 0.11 : 0, pitch: 0 };
@@ -198,7 +223,7 @@ export class Traffic {
       const [a, b] = [p.x + p.dz * off, p.z - p.dx * off];
       const d = Math.hypot(a - x, b - z);
       if (d < near || d > 105 || !terrain.open(a, b) || !this.spare?.(a, b, bike ? 0.95 : 1.9)) continue;
-      if (this.vehicles.some((o) => o !== v && o.free && Math.hypot(o.free.x - a, o.free.z - b) < (bike && o.kind === 'scooter' ? 0.95 : 4.2))) continue;
+      if (this.vehicles.some((o) => o !== v && o.free && Math.hypot(o.free.x - a, o.free.z - b) < (bike && twoWheels(o.kind) ? 0.95 : 4.4))) continue;
       const along = Math.atan2(p.dx, p.dz);
       v.free = { x: a, y: terrain.height(a, b), z: b, heading: bike ? along - side * (Math.PI / 2) + this.rng.range(-0.25, 0.25) : along + (side < 0 ? Math.PI : 0) + this.rng.range(-0.03, 0.03), steer: bike ? 0.35 : 0, roll: bike ? 0.11 : 0, pitch: 0 };
       v.v = 0;
@@ -210,7 +235,7 @@ export class Traffic {
     const c = this.streets.cls[e];
     const w = this.streets.width[e];
     if (kind === 'bus') return c <= Road.Tertiary && w >= 6;
-    if (kind === 'car' || kind === 'hatch') return c <= Road.Residential && w >= 4.8;
+    if (kind === 'car' || kind === 'hatch' || kind === 'suv') return c <= Road.Residential && w >= 4.8;
     return c <= Road.Living;
   }
 
@@ -281,7 +306,7 @@ export class Traffic {
   /** How far left of the centre line a kind of vehicle keeps. */
   private offset(kind: Kind, index: number, e: number) {
     const w = this.streets.width[e];
-    const two = kind === 'scooter';
+    const two = twoWheels(kind);
     if (this.streets.oneway[e]) return w < 7 ? (two ? w * 0.22 : 0) : two ? w / 2 - 0.55 : index % 2 ? w / 4 - 0.25 : -w / 4;
     const lane = Math.min(3.1, w / 4);
     return two && w >= 7 ? Math.min(w / 2 - 0.45, lane + 1.4) : lane;
@@ -344,7 +369,7 @@ export class Traffic {
   /** Puts the vehicle on its path. `step` is how far it has just rolled: position and heading ease in with distance, like a real wheelbase. */
   private pose(v: Vehicle, step: number) {
     v.off += (this.offset(v.kind, v.index, v.d >> 1) - v.off) * (1 - Math.exp(-Math.min(step, 50) * 0.12));
-    const h = v.kind === 'bus' ? 2.9 : v.kind === 'scooter' ? 0.63 : v.kind === 'auto' ? 0.95 : 1.25;
+    const h = v.kind === 'bus' ? 2.9 : twoWheels(v.kind) ? 0.63 : v.kind === 'auto' ? 0.95 : 1.25;
     this.path(v, v.s + h, this.f);
     this.path(v, v.s - h, this.r);
     const near = 1 - Math.exp(-step * 0.9);
@@ -459,7 +484,7 @@ export class Traffic {
     };
     const same = (o: Vehicle, e: number) => {
       // Scooters slip past wider vehicles; on wide one-way roads there are two lanes.
-      if ((v.kind === 'scooter') !== (o.kind === 'scooter') && o.kind !== 'bus' && v.kind !== 'bus' && st.width[e] >= 7) return false;
+      if (twoWheels(v.kind) !== twoWheels(o.kind) && o.kind !== 'bus' && v.kind !== 'bus' && st.width[e] >= 7) return false;
       return !(st.oneway[e] && st.width[e] >= 7 && v.index % 2 !== o.index % 2);
     };
     let base = -v.s;
@@ -592,7 +617,7 @@ export class Traffic {
         v.spin += step;
         v.phase += dt;
         v.grown = Math.min(1, v.grown + dt * 1.5);
-        const soft = v.kind === 'bus' ? 0.006 : v.kind === 'scooter' ? 0.004 : 0.011;
+        const soft = v.kind === 'bus' ? 0.006 : twoWheels(v.kind) ? 0.004 : 0.011;
         v.pitch = THREE.MathUtils.damp(v.pitch, -v.a * soft, 5, dt);
         while (v.s > st.length[v.d >> 1] && v.plan.length) {
           v.s -= st.length[v.d >> 1];
@@ -641,12 +666,12 @@ export class Traffic {
   }
 
   lookOfDriver(v: Vehicle): HumanLook {
-    const options = v.kind === 'auto' || v.kind === 'bus' ? DRIVERS : v.kind === 'scooter' ? RIDERS : MOTORISTS;
+    const options = v.kind === 'auto' || v.kind === 'bus' ? DRIVERS : twoWheels(v.kind) ? RIDERS : MOTORISTS;
     return options[v.index % options.length];
   }
 
   halfWidth(v: Vehicle) {
-    return v.kind === 'bus' ? 1.25 : v.kind === 'scooter' || v.own ? 0.32 : v.kind === 'auto' ? 0.66 : 0.85;
+    return v.kind === 'bus' ? 1.25 : twoWheels(v.kind) ? 0.32 : v.kind === 'auto' ? 0.66 : 0.85;
   }
 
   /** The nearest vehicle you could climb into from here: beside you and not going fast. */
@@ -709,7 +734,7 @@ export class Traffic {
       this.p.set(f.x, f.y, f.z);
       if (!this.seen(camera)) return;
       this.one.setScalar(1);
-      this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, f.heading, v.kind === 'scooter' || v.own ? f.roll : 0, 'YXZ')), this.one);
+      this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, f.heading, twoWheels(v.kind) ? f.roll : 0, 'YXZ')), this.one);
       this.body.compose(this.p, this.qt.setFromEuler(this.e.set(f.pitch, f.heading, f.roll, 'YXZ')), this.one);
       this.fleet(v).add(v.index, this.base, this.body, v.spin, f.steer);
       if (v.driven) this.shine(v);
@@ -722,8 +747,8 @@ export class Traffic {
     this.p.set(v.x, 0.03, v.z);
     if (!this.seen(camera)) return;
     this.one.setScalar(Math.max(0.001, v.grown));
-    const lean = v.kind === 'scooter' ? -v.steer * Math.min(1, v.v / 6) * 0.7 : v.steer * shake * 0.03;
-    this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, v.heading, v.kind === 'scooter' ? lean : 0, 'YXZ')), this.one);
+    const lean = twoWheels(v.kind) ? -v.steer * Math.min(1, v.v / 6) * 0.7 : v.steer * shake * 0.03;
+    this.base.compose(this.p, this.qt.setFromEuler(this.e.set(0, v.heading, twoWheels(v.kind) ? lean : 0, 'YXZ')), this.one);
     this.p.y += bounce;
     this.body.compose(this.p, this.qt.setFromEuler(this.e.set(v.pitch, v.heading, lean + Math.sin(v.spin * 0.9 + v.phase) * 0.006 * shake, 'YXZ')), this.one);
     this.fleet(v).add(v.index, this.base, this.body, v.spin, v.steer);
@@ -768,90 +793,5 @@ export class Traffic {
       }
     }
     return deep;
-  }
-}
-
-/** Cows that amble about and stop to think, as cows on Chennai streets do. */
-export class Cows {
-  readonly group = new THREE.Group();
-  private cows: Array<{ obj: THREE.Group; legs: THREE.Object3D[]; head: THREE.Object3D; target: THREE.Vector2; wait: number; home: THREE.Vector2; speed: number; step: number }> = [];
-  private rng: Rng;
-
-  constructor(seed: number, materials: Materials, homes: Array<[number, number]>) {
-    this.rng = new Rng(seed);
-    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-    const blob = (x: number, y: number, z: number, rx: number, ry: number, rz: number) => new THREE.SphereGeometry(1, 20, 14).scale(rx, ry, rz).translate(x, y, z);
-    for (const [x, z] of homes) {
-      const coat = this.rng.pick(['#e9e2d4', '#d8cbb4', '#8a5a3a', '#b98f66']);
-      const dark = new THREE.Color(coat).multiplyScalar(0.72).getStyle();
-      const obj = new THREE.Group();
-      const b = new MeshBuilder();
-      // One skin from rump to throat: high hips, deep belly, hump over the shoulders.
-      b.add(loft([
-        [-0.86, 1.12, 0.02, 0.03], [-0.83, 1.12, 0.12, 0.17], [-0.74, 1.1, 0.22, 0.27], [-0.55, 1.07, 0.27, 0.31], [-0.3, 1.02, 0.29, 0.33],
-        [0.0, 1.0, 0.31, 0.35], [0.25, 1.02, 0.29, 0.35], [0.42, 1.08, 0.26, 0.38], [0.55, 1.11, 0.23, 0.36], [0.68, 1.13, 0.17, 0.29],
-        [0.82, 1.22, 0.125, 0.21], [0.95, 1.34, 0.105, 0.165], [1.06, 1.42, 0.1, 0.14], [1.1, 1.43, 0.04, 0.05],
-      ], 24, 0.92), coat, 'smooth');
-      b.add(blob(0, 1.42, 0.44, 0.1, 0.16, 0.2), coat, 'smooth'); // hump
-      b.add(blob(0, 0.95, 0.76, 0.03, 0.22, 0.17), coat, 'smooth'); // dewlap
-      for (const s of [-1, 1]) b.add(blob(s * 0.17, 1.0, 0.45, 0.13, 0.26, 0.17), coat, 'smooth').add(blob(s * 0.17, 1.02, -0.58, 0.15, 0.28, 0.21), coat, 'smooth');
-      b.add(limb(V(0, 1.22, -0.8), V(0, 0.6, -0.9), 0.025, 0.016, 8), dark, 'smooth').add(blob(0, 0.52, -0.9, 0.04, 0.1, 0.04), '#2a211b', 'smooth');
-      obj.add(b.build(materials));
-      const head = new THREE.Group();
-      head.position.set(0, 1.44, 1.0);
-      const h = new MeshBuilder();
-      h.add(blob(0, 0, 0.08, 0.12, 0.13, 0.16), coat, 'smooth').add(limb(V(0, -0.01, 0.12), V(0, -0.15, 0.38), 0.105, 0.075, 14), coat, 'smooth');
-      h.add(blob(0, -0.16, 0.39, 0.08, 0.07, 0.06), '#4a3a33', 'smooth');
-      for (const s of [-1, 1]) {
-        h.add(limb(V(s * 0.07, 0.1, 0.03), V(s * 0.13, 0.27, 0.0), 0.028, 0.02, 8), '#5b4c3e', 'smooth').add(limb(V(s * 0.13, 0.27, 0), V(s * 0.09, 0.42, 0.04), 0.02, 0.006, 8), '#4a3d31', 'smooth');
-        h.add(blob(s * 0.2, 0.02, 0.02, 0.1, 0.035, 0.05), dark, 'smooth').add(blob(s * 0.1, 0.02, 0.17, 0.02, 0.022, 0.022), '#100c0a', 'chrome');
-      }
-      head.add(h.build(materials));
-      obj.add(head);
-      const legs = ([[0.19, 0.5], [-0.19, 0.5], [0.19, -0.55], [-0.19, -0.55]] as const).map(([lx, lz]) => {
-        const g = new THREE.Group();
-        g.position.set(lx, 0.88, lz);
-        const l = new MeshBuilder();
-        l.add(limb(V(0, 0.06, 0), V(0, -0.4, lz > 0 ? 0.0 : -0.05), 0.12, 0.06, 12), coat, 'smooth').add(limb(V(0, -0.4, lz > 0 ? 0 : -0.05), V(0, -0.8, 0), 0.055, 0.045, 10), coat, 'smooth');
-        l.add(limb(V(0, -0.79, 0), V(0, -0.88, 0.02), 0.05, 0.065, 10), '#2b231d', 'smooth');
-        g.add(l.build(materials));
-        obj.add(g);
-        return g;
-      });
-      obj.position.set(x, 0.03, z);
-      this.group.add(obj);
-      const home = new THREE.Vector2(x, z);
-      this.cows.push({ obj, legs, head, target: home.clone(), wait: this.rng.range(1, 6), home, speed: 0, step: 0 });
-    }
-  }
-
-  /** For drivers to look out for. */
-  get positions() {
-    return this.cows.map((c) => ({ x: c.obj.position.x, z: c.obj.position.z }));
-  }
-
-  update(dt: number, t: number) {
-    this.cows.forEach((c, i) => {
-      const p = c.obj.position;
-      const dx = c.target.x - p.x;
-      const dz = c.target.y - p.z;
-      const d = Math.hypot(dx, dz);
-      if (c.wait > 0) {
-        c.wait -= dt;
-        if (c.wait <= 0) c.target.set(c.home.x + this.rng.range(-6, 6), c.home.y + this.rng.range(-6, 6));
-      } else if (d < 0.5) c.wait = this.rng.range(4, 12);
-      c.speed = THREE.MathUtils.damp(c.speed, c.wait > 0 ? 0 : 0.7, 2.5, dt);
-      if (c.speed > 0.01) {
-        const want = Math.atan2(dx, dz);
-        c.obj.rotation.y += THREE.MathUtils.clamp(Math.atan2(Math.sin(want - c.obj.rotation.y), Math.cos(want - c.obj.rotation.y)), -0.9 * dt, 0.9 * dt);
-        p.x += Math.sin(c.obj.rotation.y) * c.speed * dt;
-        p.z += Math.cos(c.obj.rotation.y) * c.speed * dt;
-        c.step += (c.speed * dt * Math.PI * 2) / 1.1;
-      }
-      const k = Math.min(1, c.speed / 0.6);
-      [0, Math.PI, Math.PI * 1.45, Math.PI * 0.45].forEach((o, n) => (c.legs[n].rotation.x = Math.sin(c.step + o) * 0.32 * k));
-      c.head.rotation.x = 0.15 + Math.sin(t * 0.5 + i * 2) * 0.12 + Math.sin(c.step * 2) * 0.04 * k;
-      c.head.rotation.y = Math.sin(t * 0.31 + i) * 0.3 * (1 - k * 0.6);
-    });
   }
 }

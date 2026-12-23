@@ -5,7 +5,7 @@
 export type EngineKind = 'auto' | 'bus' | 'car' | 'scooter';
 
 /** The engine note that suits a kind of vehicle. */
-export const engineOf = (kind: string): EngineKind => (kind === 'hatch' ? 'car' : kind === 'scooty' ? 'scooter' : (kind as EngineKind));
+export const engineOf = (kind: string): EngineKind => (kind === 'hatch' || kind === 'suv' ? 'car' : kind === 'scooty' || kind === 'dio' || kind === 'bike' ? 'scooter' : (kind as EngineKind));
 
 /** `rough`: how much single firings can be told apart (an auto putters, a scooty hums). */
 const VOICE: Record<EngineKind, { idle: number; top: number; cut: number; gain: number; rough: number }> = {

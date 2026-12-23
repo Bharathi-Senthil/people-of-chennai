@@ -156,6 +156,18 @@ function foliage(mat: THREE.MeshStandardMaterial) {
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+        #ifdef USE_MAP
+        {
+          // Small copies of a texture average leaves with gaps and thin the crown out: give the lost cover back.
+          vec2 px = vMapUv * vec2(textureSize(map, 0));
+          float lod = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
+          diffuseColor.a *= 1.0 + lod * 0.13;
+        }
+        #endif`,
+      )
+      .replace(
         '#include <clipping_planes_fragment>',
         /* glsl */ `#include <clipping_planes_fragment>
         float near = smoothstep(2.0, 5.5, length(vViewPosition));
@@ -714,6 +726,12 @@ const DECAL_PX = {
   dial: [256, 896, 128, 128],
   permit: [384, 896, 256, 128],
   roundel: [640, 896, 128, 128],
+  activa: [768, 896, 128, 42],
+  dio: [896, 896, 128, 42],
+  splendor: [768, 938, 128, 42],
+  swift: [896, 938, 128, 42],
+  dzire: [768, 980, 128, 42],
+  innova: [896, 980, 128, 42],
 } as const;
 export type DecalName = keyof typeof DECAL_PX;
 export const DECALS = Object.fromEntries(
@@ -839,6 +857,12 @@ export function decalTexture() {
     k = box('permit', '#f4f4ef');
     text('CHENNAI', k.cx, k.y + 44, 54, '#141414');
     text('CITY PERMIT', k.cx, k.y + 96, 40, '#a0181b');
+    // Model names in plain lettering; no maker's emblem is drawn.
+    for (const [n, t, col] of [['activa', 'ACTIVA', '#c9ccd0'], ['dio', 'DIO', '#f2f2f0'], ['splendor', 'SPLENDOR', '#e9e6da'], ['swift', 'SWIFT', '#c9ccd0'], ['dzire', 'DZIRE', '#c9ccd0'], ['innova', 'INNOVA', '#c9ccd0']] as const) {
+      k = box(n, null);
+      text(t, k.cx + 1, k.cy + 3, 40, 'rgba(20,22,25,0.75)', 120, 'Arial, Helvetica, sans-serif', 700);
+      text(t, k.cx, k.cy + 2, 40, col, 120, 'Arial, Helvetica, sans-serif', 700);
+    }
     k = box('roundel', null);
     c.fillStyle = '#e8eaec';
     c.beginPath();
@@ -916,7 +940,7 @@ export function createMaterials(surfaces: Surfaces): Materials {
     paving: surfaced(std({ ...base, roughness: 0.85 }), S, 'concrete', { tile: 2.6, bump: 1, slabs: 0.42 }),
     asphalt: surfaced(std({ ...base, roughness: 0.9, map: asphaltTexture() }), S, 'asphalt', { tile: 2.6, bump: 1.1, breakup: true }),
     grass: surfaced(std({ ...base, roughness: 1 }), S, 'grass', { tile: 2.2, bump: 1.2, breakup: true, earth: 0.45 }),
-    leaves: foliage(std({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.75, map: S.leaves, alphaTest: 0.5, alphaToCoverage: true })),
+    leaves: foliage(std({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.75, map: S.leaves, alphaTest: 0.42, alphaToCoverage: true })),
     fronds: foliage(std({ vertexColors: true, roughness: 0.75, envMapIntensity: 0.8, map: frondTexture(), alphaTest: 0.5, alphaToCoverage: true })),
     stripes: surfaced(std({ ...base, roughness: 0.85, map: stripeTexture() }), S, 'plaster', { tile: 2.2, bump: 0.8, grime: 0.7 }),
     kerb: surfaced(std({ ...base, roughness: 0.85, map: kerbTexture() }), S, 'concrete', { tile: 1.6, bump: 0.8, grain: 1, breakup: true }),
