@@ -92,7 +92,7 @@ export class Lift {
     }
     const p = drive.position;
     const far = (m: Landmark) => Math.hypot(m.x - p.x, m.z - p.z);
-    const all = this.geo.places.filter((m) => m.kind !== 'metro');
+    const all = this.geo.places.filter((m) => m.kind !== 'metro' && m.kind !== 'rail' && m.kind !== 'area');
     const options = all.filter((m) => far(m) > 450 && far(m) < 3200);
     const to = options.length ? options[Math.floor(Math.random() * options.length)] : all.filter((m) => far(m) > 200).reduce((a, m) => (far(m) < far(a) ? m : a));
     if ('npc' in n.who) n.who.npc.ride(this.colliders);

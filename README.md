@@ -121,6 +121,7 @@ for t in building segment water land land_use infrastructure; do
   overturemaps download --bbox=80.020,12.790,80.300,13.200 -f geoparquet --type=$t -o data/$t.parquet
 done
 python scripts/map/extract-osm.py tamil_nadu-latest.osm.pbf data   # shop names, places of worship, bus stops
+python scripts/map/extract-transit.py tamil_nadu-latest.osm.pbf data   # bus and train routes, the airport
 python scripts/map/satellite.py data heights && python scripts/map/satellite.py data trees && python scripts/map/satellite.py data colour
 python scripts/map/build-map.py data public/map
 ```

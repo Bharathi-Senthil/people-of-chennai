@@ -222,9 +222,18 @@ const isShop = (h: Building, f: Frame) => {
   return false;
 };
 
+/** Is there a real shop within `r` metres of a point? */
+const shopAt = (x: number, z: number, r: number) => {
+  const l = trade.get(`${Math.floor(x / T)},${Math.floor(z / T)}`);
+  if (l) for (let i = 0; i < l.length; i += 2) if (Math.abs(l[i] - x) < r && Math.abs(l[i + 1] - z) < r) return true;
+  return false;
+};
+
 function makeBase(t: Tile): Mesh[] {
   lookAround(t);
-  const lived = Math.min(255, t.buildings.length * 3);
+  // Forecourts of the airport are paved throughout.
+  const port = meta.sites.find((s) => s.id === 'airport')?.parts.some((p) => Math.hypot(Math.max(0, Math.abs(p.x - t.tx * T - T / 2) - T / 2), Math.max(0, Math.abs(p.z - t.tz * T - T / 2) - T / 2)) < p.long / 2);
+  const lived = port ? 255 : Math.min(255, t.buildings.length * 3);
   const out = new Out();
   const x0 = t.tx * T;
   const z0 = t.tz * T;
@@ -387,7 +396,7 @@ function dress(out: Out, h: Building, fronts: number[]) {
       }
       out.box('flat', f, -0.2, f.len + 0.2, h.h - 0.3, h.h + 0.9, -0.3, 0.3, metal);
       out.box('flat', f, -0.1, f.len + 0.1, 4.0, 4.4, 0, 0.3, metal);
-      if (f.len > 9) for (let k = 0; k <= bays; k += 2) out.box('concrete', f, (k * f.len) / bays - 0.28, (k * f.len) / bays + 0.28, 0, 4.1, 0.15, 0.6, '#d9d4c8');
+      if (f.len > 9) for (let k = 0; k <= bays; k += 2) if (!shopAt(f.x + (f.ex * k * f.len) / bays, f.z + (f.ez * k * f.len) / bays, 2.9)) out.box('concrete', f, (k * f.len) / bays - 0.28, (k * f.len) / bays + 0.28, 0, 4.1, 0.15, 0.6, '#d9d4c8');
       if (front && f.len > 12) {
         // Entrance canopy and glazed doors.
         const m = f.len / 2;
@@ -445,6 +454,7 @@ function dress(out: Out, h: Building, fronts: number[]) {
         for (let fl = 0; fl < h.floors; fl++) {
           if (fl === 0 && shop && front) continue;
           const yy = y + fl * high;
+          if (fl === 1 && shopAt(f.x + f.ex * s, f.z + f.ez * s, 3.6)) continue;
           if (balcony(fl, k)) {
             const a = s - bay / 2 + 0.15;
             const e = s + bay / 2 - 0.15;
@@ -600,6 +610,13 @@ function makeDetail(t: Tile) {
     return i < 0 || j < 0 || i >= T / 2 || j >= T / 2 ? 255 : t.grid[j * (T / 2) + i];
   };
   const own = (x: number, z: number) => x >= x0 && x < x0 + T && z >= z0 && z < z0 + T;
+  // No poles or wires along the airport's terminals.
+  const ends = meta.sites.find((s) => s.id === 'airport')?.parts ?? [];
+  const clearOf = (x: number, z: number) => ends.every((p) => {
+    const [c, n] = [Math.cos(p.angle), Math.sin(p.angle)];
+    const [u, v] = [(x - p.x) * c + (z - p.z) * n, -(x - p.x) * n + (z - p.z) * c];
+    return Math.abs(u) > p.long / 2 + 26 || Math.abs(v) > p.short / 2 + 30;
+  });
   const taken = (x: number, z: number, r: number) => {
     for (const h of t.buildings) {
       const n = h.pts.length / 2;
@@ -668,7 +685,7 @@ function makeDetail(t: Tile) {
           const off = w / 2 + (big ? 0.95 : 0.75);
           const x = p.x - p.dz * off * side;
           const z = p.z + p.dx * off * side;
-          if (!own(x, z) || ground(x, z) === 1 || ground(x, z) === 5) continue;
+          if (!own(x, z) || ground(x, z) === 1 || ground(x, z) === 5 || !clearOf(x, z)) continue;
           // The canopy map misses young trees: a few saplings along the kerb.
           const u = hash(x, z);
           if (u < 0.06 && !taken(x, z, 1.1)) plant(x, z, 4 + Math.floor(hash(z, x) * 4), 2.6 + 20 * u);
@@ -680,7 +697,7 @@ function makeDetail(t: Tile) {
             const off = w / 2 + 0.4;
             const x = p.x - p.dz * off * side;
             const z = p.z + p.dx * off * side;
-            if (own(x, z) && ground(x, z) !== 1 && !taken(x, z, 0.4)) lamps.push(x, z, Math.atan2(p.dz * side, -p.dx * side));
+            if (own(x, z) && ground(x, z) !== 1 && !taken(x, z, 0.4) && clearOf(x, z)) lamps.push(x, z, Math.atan2(p.dz * side, -p.dx * side));
           }
         }
       }
@@ -731,7 +748,7 @@ function makeDetail(t: Tile) {
       const n = count(e);
       for (let k = 0; k < n; k++) {
         const a = pole(e, k);
-        if (!own(a.x, a.z)) continue;
+        if (!own(a.x, a.z) || !clearOf(a.x, a.z)) continue;
         if (!taken(a.x, a.z, 0.16) && ground(a.x, a.z) !== 5) {
           put(k === 0 && n > 2 && hash(e, 77) < 0.1 && !taken(a.x, a.z, 1.2) ? PROP.transformer : PROP.pole, a.x, a.z, Math.atan2(-a.dz, a.dx));
           poles.push(a);

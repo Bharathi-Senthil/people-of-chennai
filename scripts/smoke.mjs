@@ -15,7 +15,7 @@ mkdirSync(out, { recursive: true });
 const PORT = 4179;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
 const stop = () => server.kill('SIGTERM');
 process.on('exit', stop);
 
@@ -35,7 +35,84 @@ try {
   }
   const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
-  // Desktop and phone don't depend on each other: run them side by side.
+  // Desktop, phone and the tour of places don't depend on each other: run them side by side.
+  const tour = async () => {
+  const browser = await launch();
+  const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+  page.on('pageerror', (e) => errors.push(`tour pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && errors.push(`tour console: ${m.text()}`));
+  await page.goto(`http://localhost:${PORT}/`);
+  const anyway = page.locator('#enter-anyway');
+  if (await anyway.isVisible({ timeout: 3000 }).catch(() => false)) await anyway.click();
+  await page.locator('#enter').waitFor({ state: 'visible', timeout: 120_000 });
+  await page.locator('#enter').click();
+  await page.waitForFunction(() => document.body.dataset.state === 'play', null, { timeout: 90_000 });
+  await page.locator('#help-ok').click().catch(() => {});
+  const poc = () => page.evaluate(() => window.__poc());
+
+  // Ekkatuthangal: real shops with their shutters up by day and down at night, temples and churches on their plots.
+  await page.keyboard.press('KeyM');
+  await page.locator('#map-tabs [data-tab=it]').click();
+  await page.locator('#map-places button', { hasText: 'Ekkatuthangal' }).click();
+  await page.locator('#map-pop [data-do=go]').click();
+  await page.waitForFunction(() => !window.__poc().travelling && window.__poc().area === 'Ekkatuthangal', null, { timeout: 60_000 }).catch(() => {});
+  await page.waitForFunction(() => window.__poc().open > 1 && window.__poc().worship > 1, null, { timeout: 30_000 }).catch(() => {});
+  check((await poc()).open > 1, `Ekkatuthangal: shops are open (${(await poc()).open})`);
+  check((await poc()).worship > 1, `and places of worship stand near by (${(await poc()).worship})`);
+  await page.screenshot({ path: join(out, '03-ekkatuthangal.png') });
+
+  const go = async (tab, name, area) => {
+    await page.keyboard.press('KeyM');
+    await page.locator(`#map-tabs [data-tab=${tab}]`).click();
+    await page.locator('#map-places button', { hasText: name }).first().click();
+    await page.locator('#map-pop [data-do=go]').click();
+    await page.waitForFunction((a) => !window.__poc().travelling && window.__poc().area === a, area, { timeout: 60_000 }).catch(() => {});
+  };
+
+  // The airport: a hall with people and loudspeakers, aeroplanes, a flight round the city.
+  await go('it', 'Chennai Airport', 'Meenambakkam');
+  await page.waitForFunction(() => window.__poc().said.length > 5, null, { timeout: 40_000 }).catch(() => {});
+  check((await poc()).said.length > 5, `airport: an announcement is made ("${(await poc()).said.slice(0, 60)}")`);
+  check((await page.locator('#caption p').innerText()).length > 5, 'and its words are shown');
+  await page.screenshot({ path: join(out, '08-airport.png') });
+  await page.evaluate(() => window.__poc('gate'));
+  await page.locator('#ride', { hasText: 'Fly over Chennai' }).waitFor({ state: 'visible', timeout: 20_000 });
+  await page.keyboard.press('KeyF');
+  check((await poc()).aboard === 'plane', 'F boards a flight');
+  // Software rendering makes minutes of a second: skip the run along the runway.
+  await page.evaluate(() => window.__poc('climb'));
+  await page.waitForFunction(() => window.__poc().y > 25, null, { timeout: 90_000 }).catch(() => {});
+  check((await poc()).y > 25, `it takes off (${(await poc()).y.toFixed(0)} m up)`);
+  await page.screenshot({ path: join(out, '08-flight.png') });
+  await page.evaluate(() => window.__poc('land'));
+  await page.waitForFunction(() => !window.__poc().aboard, null, { timeout: 60_000 }).catch(() => {});
+  check(!(await poc()).aboard, 'and one is back in the terminal afterwards');
+
+  // Suburban railway.
+  await go('rail', 'Guindy', 'Guindy Estate');
+  await page.evaluate(() => window.__poc('halt'));
+  await page.locator('#ride', { hasText: 'Board the train' }).waitFor({ state: 'visible', timeout: 20_000 });
+  await page.screenshot({ path: join(out, '08-suburban.png') });
+  await page.keyboard.press('KeyF');
+  check((await poc()).aboard === 'train', 'a suburban train can be boarded from its platform');
+  await page.keyboard.press('KeyF');
+  await page.waitForFunction(() => !window.__poc().aboard, null, { timeout: 90_000 }).catch(() => {});
+
+  // Greeting: whoever is near answers.
+  await page.evaluate(() => window.__poc('person'));
+  await sleep(600);
+  await page.keyboard.press('KeyG');
+  await page.waitForFunction(() => window.__poc().greeted > 0, null, { timeout: 20_000 }).catch(() => {});
+  check((await poc()).greeted > 0, `people answer a greeting (${(await poc()).greeted})`);
+  await page.screenshot({ path: join(out, '08-greeting.png') });
+
+  // A bus with its number on it.
+  const { buses } = await poc();
+  check(buses.some((b) => /\d/.test(b)), `buses carry real numbers (${buses.join(', ')})`);
+  await browser.close();
+  };
+
+  // Desktop and phone.
   const desktop = async () => {
   const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -169,17 +246,6 @@ try {
   await sleep(500);
   await page.screenshot({ path: join(out, '03-sholinganallur.png') });
 
-  // Ekkatuthangal: real shops with their shutters up by day and down at night, temples and churches on their plots.
-  await page.keyboard.press('KeyM');
-  await page.locator('#map-tabs [data-tab=it]').click();
-  await page.locator('#map-places button', { hasText: 'Ekkatuthangal' }).click();
-  await page.locator('#map-pop [data-do=go]').click();
-  await page.waitForFunction(() => !window.__poc().travelling && window.__poc().area === 'Ekkatuthangal', null, { timeout: 60_000 }).catch(() => {});
-  await page.waitForFunction(() => window.__poc().open > 1 && window.__poc().worship > 1, null, { timeout: 30_000 }).catch(() => {});
-  check((await poc()).open > 1, `Ekkatuthangal: shops are open (${(await poc()).open})`);
-  check((await poc()).worship > 1, `and places of worship stand near by (${(await poc()).worship})`);
-  await page.screenshot({ path: join(out, '03-ekkatuthangal.png') });
-
   // Board a train that stands at a platform, look round, get off.
   await page.keyboard.press('KeyM');
   await page.locator('#map-tabs [data-tab=metro]').click();
@@ -312,7 +378,7 @@ try {
   await browser.close();
   };
 
-  await Promise.all([desktop(), mobile()]);
+  await Promise.all([desktop(), mobile(), tour()]);
 
   check(errors.length === 0, `no page errors${errors.length ? `:\n    ${errors.join('\n    ')}` : ''}`);
 } catch (e) {

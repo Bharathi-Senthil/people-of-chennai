@@ -115,7 +115,7 @@ export class CityMap {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = `${m.icon} ${m.name}`;
-        if (m.kind === 'metro') b.style.setProperty('--dot', meta.metro.lines.find((l) => m.id.startsWith(`metro-${l.id}-`))!.color);
+        if (m.kind === 'metro' || m.kind === 'rail') b.style.setProperty('--dot', meta.metro.lines.find((l) => m.id.startsWith(`metro-${l.id}-`))!.color);
         b.addEventListener('click', () => {
           this.view.x = m.x;
           this.view.z = m.z;
@@ -143,6 +143,8 @@ export class CityMap {
 
   private note(m: Landmark) {
     if (m.kind === 'it') return m.area!;
+    if (m.kind === 'rail') return 'Suburban station';
+    if (m.kind === 'area') return 'Shopping street';
     if (m.kind === 'metro') return m.area ? `Metro station, ${m.area}` : 'Metro station';
     return 'Famous place';
   }

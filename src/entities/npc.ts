@@ -15,6 +15,8 @@ export class Npc {
   riding = false;
   solid?: Solid;
   baseFacing: number;
+  /** Already said vanakkam. */
+  met = false;
   private tagEl: HTMLDivElement;
 
   constructor(
@@ -75,6 +77,7 @@ export class Npc {
   }
 
   setMet(met: boolean) {
+    this.met = met;
     this.tagEl.classList.toggle('met', met);
   }
 

@@ -36,6 +36,7 @@ export type MatKey =
   | 'tint'
   | 'decals'
   | 'canvas'
+  | 'polished'
   | 'ground'
   | 'canal'
   | 'court'
@@ -991,6 +992,7 @@ export function createMaterials(surfaces: Surfaces): Materials {
     court: surfaced(std({ vertexColors: true, roughness: 0.95 }), S, 'sand', { tile: 4, bump: 0.5, breakup: true }),
     ballast: surfaced(std({ vertexColors: true, roughness: 1 }), S, 'asphalt', { tile: 1.6, bump: 1.6 }),
     roof: surfaced(std({ vertexColors: true, roughness: 0.95 }), S, 'concrete', { tile: 2.6, bump: 0.8, breakup: true, grime: 0.4 }),
+    polished: std({ vertexColors: true, roughness: 0.16, metalness: 0.05, envMapIntensity: 0.55 }),
     canvas: std({ vertexColors: true, roughness: 0.82, envMapIntensity: 0.7 }),
     lamp: glowing(std({ vertexColors: true, roughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0.6 })),
   };

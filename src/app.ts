@@ -32,7 +32,13 @@ import { LampMap, Rain } from './world/rain';
 import { Sea, createLights } from './world/environment';
 import { createMaterials, decalTexture, shopSignTexture, windTime, type Materials } from './world/materials';
 import { Lift } from './entities/lift';
+import { Airport, type Pose as PlanePose } from './world/airport';
+import { BusRoutes } from './world/busroutes';
 import { BusStops } from './world/busstops';
+import { hall, showFlights, travellers } from './world/terminal';
+import { LIVERIES } from './entities/planes';
+import { Greetings } from './entities/greet';
+import { SAY, Voice } from './core/voice';
 import { Metro, type Train } from './world/metro';
 import { Shopfronts } from './world/shopfronts';
 import { Signboards } from './world/signboards';
@@ -113,7 +119,11 @@ export class App {
   private stops!: BusStops;
   private lift!: Lift;
   /** Riding as a passenger. `wish`: wants to get down at the next chance. */
-  private aboard: { bus: Vehicle; wish: boolean } | { train: Train; wish: boolean; from: number } | null = null;
+  private aboard: { bus: Vehicle; wish: boolean } | { train: Train; wish: boolean; from: number } | { plane: number; from: number; told: string } | null = null;
+  private airport!: Airport;
+  private routes!: BusRoutes;
+  private greetings?: Greetings;
+  private voice!: Voice;
   private aboardAt = new THREE.Vector3();
   /** Looking down on the city; `rise` goes 0..1 on the way up. */
   private flight: { x: number; z: number; h: number; yaw: number; pitch: number; rise: number } | null = null;
@@ -194,6 +204,7 @@ export class App {
     this.ui.onPromptClick(() => this.nearest && !this.ui.cardOpen && this.meet(this.nearest));
     this.ui.onRide(() => this.toggleRide());
     this.ui.onHorn(() => this.horn());
+    this.ui.onGreet(() => this.greet());
     this.ui.onOffer(() => this.offer());
     this.ui.onSky(() => this.toggleSky());
     this.ui.outfits(OUTFITS, this.outfit.id, (o) => void this.changeOutfit(o), (open) => (this.dressing = open));
@@ -253,14 +264,15 @@ export class App {
 
     const stages: Array<[string, (p: (f: number) => void) => void | Promise<void>]> = [
       ['Brewing the filter coffee…', async () => {
-        const [geo, streets, stops] = await Promise.all([
-          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), this.surfaces.ready, loadStatues(), loadBikes(),
+        const [geo, streets, stops, lines] = await Promise.all([
+          Geo.load(), inflate(mapUrl('streets.bin')).then((b) => new Streets(b)), fetch(mapUrl('busstops.json')).then((r) => r.json()), fetch(mapUrl('busroutes.json')).then((r) => r.json()), this.surfaces.ready, loadStatues(), loadBikes(),
         ]);
         this.daylight.settle(this.scene);
         this.lights.aim(this.daylight.light);
         this.geo = geo;
         this.streets = streets;
-        this.stops = new BusStops(this.materials, this.colliders, streets, stops);
+        this.stops = new BusStops(this.materials, this.colliders, streets, stops, (this.routes = new BusRoutes(lines)));
+        this.voice = new Voice(this.sound, (t) => this.ui.caption(t));
         // Lettering waits for the display font.
         for (const [key, tex] of [['signs', shopSignTexture()], ['decals', decalTexture()]] as const) {
           const m = this.materials[key] as THREE.MeshStandardMaterial;
@@ -316,6 +328,12 @@ export class App {
         this.worship.update(spawn.x, spawn.z, 4);
         this.shops.update(0, spawn.x, spawn.z, this.daylight.hour, true);
         this.traffic.stops = this.stops;
+        this.traffic.routes = this.routes;
+        this.traffic.crossings(this.geo.meta.metro.gates ?? []);
+        this.traffic.barrier = (x, z) => this.metro.barrier(x, z);
+        this.airport = new Airport(this.materials, colliders);
+        await this.airport.load();
+        this.scene.add(this.airport.group);
         this.traffic.spare = (x, z, r) => this.city.has(x, z) && this.city.ground(x, z) !== Ground.Road && !colliders.blocked(x, z, r);
         this.metro.settle(spawn.x, spawn.z, this.lite ? 200 : 500);
         this.traffic.scatter(spawn.x, spawn.z);
@@ -340,6 +358,7 @@ export class App {
         this.hangouts.scatter(spawn.x, spawn.z);
         this.scene.add(this.pedestrians.group, this.hangouts.group);
         this.lift = new Lift(this.npcs, this.pedestrians, this.geo, colliders);
+        this.greetings = new Greetings(this.npcs, this.pedestrians, this.hangouts, this.lift);
       }],
       ['Lighting the streets…', async () => {
         // Everything the first ride will need is on the graphics card before the curtain goes up.
@@ -457,7 +476,7 @@ export class App {
   private async travel(m: Landmark) {
     // Arrive in front of the place, as far back as its size asks for and the buildings opposite allow.
     // A station is best seen from along its line, clear of the piers.
-    const stop = m.kind === 'metro' ? this.geo.meta.metro.stations.find((s) => s.x === m.x && s.z === m.z) : undefined;
+    const stop = m.kind === 'metro' || m.kind === 'rail' ? this.geo.meta.metro.stations.find((s) => s.x === m.x && s.z === m.z) : undefined;
     const f = stop ? [Math.cos(stop.angle), Math.sin(stop.angle)] : (FRONT[m.id] ?? [0, 1]);
     const n = Math.hypot(...f);
     const base = Math.atan2(f[0] / n, f[1] / n);
@@ -467,6 +486,16 @@ export class App {
     const own = !!site;
     const wish = own ? 55 : 20 + Math.min(46, (m.long ?? 24) * 0.42);
     const at = (turn: number, back: number) => ({ x: m.x + Math.sin(base + turn) * (deep + back), z: m.z + Math.cos(base + turn) * (deep + back) });
+    if (m.kind === 'area') return void (await this.arrive(m.x, m.z, m.angle!, m.name));
+    if (m.id === 'airport') {
+      // At the kerb of Terminal 1, facing the doors.
+      const t1 = site!.parts[Math.max(0, site!.names?.findIndex((n) => /Terminal 1/.test(n)) ?? 0)];
+      return void (await this.arrive(t1.x, t1.z, 0, m.name, () => {
+        const h = hall!;
+        const q = new THREE.Vector3(4, 0, 10.5).applyMatrix4(h.m);
+        return { x: q.x, z: q.z, heading: Math.atan2(-h.m.elements[8], -h.m.elements[10]) };
+      }));
+    }
     const onBeach = m.id === 'marina' || m.id === 'elliots';
     if (onBeach) return void (await this.arrive(this.geo.coast(m.z) - 34, m.z, Math.PI / 2, m.name));
     const hint = at(0, wish);
@@ -513,6 +542,9 @@ export class App {
     this.leaveRide();
     this.travelling = true;
     this.ui.veil(`Going to ${name}…`);
+    this.voice.hush();
+    this.hallNear = false;
+    this.boardsIn = 0;
     this.player.setWalkTarget(null);
     try {
       await new Promise((r) => setTimeout(r, REDUCED ? 0 : 320));
@@ -592,12 +624,18 @@ export class App {
       }
     }
     this.metro?.update(dt, here.x, here.z);
+    this.airport?.update(dt, here.x, here.z);
+    this.announce(dt);
     // The haze thins as one rises above it.
+    const aloft = !!this.flight || (!!this.aboard && 'plane' in this.aboard && this.aboardAt.y > 40);
+    const flying = aloft && !this.flight;
+    // From an aeroplane one sees further, and the haze closes over what is not there yet.
+    this.city.far = this.lite ? 420 : COARSE ? (flying ? 1200 : 800) : flying ? 2300 : 1250;
     const fog = this.scene.fog as THREE.Fog;
     const day = this.daylight;
     day.update(dt, this.scene);
-    fog.far = THREE.MathUtils.damp(fog.far, (this.flight ? 3600 : 1050) * Math.sqrt(day.hazeScale) * (this.flight ? 1 : Math.sqrt(day.hazeScale)), 2.5, dt);
-    fog.near = THREE.MathUtils.damp(fog.near, (this.flight ? 260 : 70) * day.hazeScale, 2.5, dt);
+    fog.far = THREE.MathUtils.damp(fog.far, (flying ? 2500 : aloft ? 3600 : 1050) * Math.sqrt(day.hazeScale) * (aloft ? 1 : Math.sqrt(day.hazeScale)), 2.5, dt);
+    fog.near = THREE.MathUtils.damp(fog.near, (aloft ? 260 : 70) * day.hazeScale, 2.5, dt);
     fog.color.copy(day.haze);
     this.lights.sun.color.copy(day.lightColor);
     this.lights.sun.intensity = day.lightPower;
@@ -641,6 +679,8 @@ export class App {
     // After the player has moved, so that a vehicle, its rider and the camera are all drawn where they are now.
     this.camera.updateMatrixWorld();
     this.traffic?.update(dt, this.onRoad(), this.camera, this.mode === 'intro' ? this.introLook : this.focus);
+    // No cows at check-in.
+    if (this.animals) this.animals.group.visible = !this.atTerminal(here.x, here.z);
     this.animals?.update(dt, this.t, this.camera, here);
     if (this.player) {
       for (const npc of this.npcs) npc.update(dt, this.focus, this.camera);
@@ -660,9 +700,13 @@ export class App {
     return this.flight ? this.flightAt : this.aboard ? this.aboardAt : this.drive ? this.drive.position : this.player!.position;
   }
 
+  private atTerminal(x: number, z: number) {
+    return !!hall && Math.hypot(hall.m.elements[12] - x, hall.m.elements[14] - z) < 170;
+  }
+
   /** Everyone drivers have to look out for. */
   private onRoad() {
-    const list: Array<{ x: number; z: number }> = this.animals ? this.animals.positions : [];
+    const list: Array<{ x: number; z: number }> = this.animals?.group.visible ? this.animals.positions : [];
     if (this.player && !this.drive && !this.aboard && this.player.position.y < 2) list.push(this.player.position);
     list.push(...(this.traffic?.strays() ?? []));
     return list;
@@ -727,6 +771,7 @@ export class App {
       this.ui.setRide(next ? 'near' : 'away', next?.label ?? '');
     }
     this.lights.follow(this.focus);
+    this.greetings?.update(dt, player.position, player.object.rotation.y, player.speed, !this.flight && !this.aboard && !this.drive);
 
     // Who's within saying-hi distance?
     let best: Npc | null = null;
@@ -740,6 +785,7 @@ export class App {
     }
     this.nearest = best;
     this.ui.showPrompt(best && !this.flight && !this.aboard && !(best.riding || this.lift.near) ? best.person.name : null);
+    this.ui.setGreet(!this.flight && !this.aboard && !this.drive);
     this.ui.setOffer(this.flight || this.aboard ? null : this.lift.rider ? `Drop off ${this.lift.rider.name}` : this.lift.near ? this.lift.near.name === 'them' ? 'Offer a ride' : `Offer ${this.lift.near.name} a ride` : null);
     this.ui.setKeys(this.flight ? 'sky' : this.aboard ? 'aboard' : this.drive ? (this.drive.twoWheels ? 'ride' : 'drive') : 'walk', this.input.keys);
     if (this.pendingMeet && this.pendingMeet.position.distanceTo(this.focus) < 2.8) {
@@ -791,10 +837,12 @@ export class App {
   /** What the main button would do here and now. */
   private choice(dt = 0): { label: string; run: () => void } | null {
     const p = this.player!.position;
-    if (p.y > 3) {
+    if (p.y > 0.9) {
       const train = this.metro.boardable(p.x, p.y, p.z);
-      return train ? { label: 'Board the train', run: () => this.boardTrain(train) } : null;
+      if (train) return { label: 'Board the train', run: () => this.boardTrain(train) };
+      if (p.y > 3) return null;
     }
+    if (hall && this.eye.copy(hall.gate).applyMatrix4(hall.m).setY(p.y).distanceTo(p) < 5) return { label: 'Fly over Chennai', run: () => this.boardPlane() };
     const traffic = this.traffic!;
     const bus = traffic.vehicles.find((v) => {
       if (v.kind !== 'bus' || v.free || v.d < 0 || v.v > 0.6) return false;
@@ -803,13 +851,14 @@ export class App {
       const dz = p.z - q.z;
       return Math.abs(dx * Math.sin(q.heading) + dz * Math.cos(q.heading)) < 7 && Math.abs(dx * Math.cos(q.heading) - dz * Math.sin(q.heading)) < 5;
     });
-    if (bus) return { label: 'Get on the bus', run: () => this.boardBus(bus) };
+    if (bus) return { label: bus.route ? `Get on the ${bus.route.no} to ${bus.route.to}` : 'Get on the bus', run: () => this.boardBus(bus) };
     // Waiting at a stop brings a bus before long.
     const stop = this.stops.nearest(p.x, p.z, 9);
     this.waited = stop ? this.waited + dt : 0;
     if (stop && this.waited > 2.5) {
       this.waited = -14;
-      this.ui.toast(traffic.summon(stop) ? `${stop.name}: a bus is on its way` : `${stop.name}: buses pass here`);
+      const due = traffic.summon(stop) ? traffic.comingTo(stop)?.route : undefined;
+      this.ui.toast(due ? `${stop.name}: ${due.no} to ${due.to} is coming` : due === null ? `${stop.name}: a bus is on its way` : `${stop.name}: ${stop.lines.length ? `buses ${stop.lines.slice(0, 5).join(', ')}` : 'buses pass here'}`);
     }
     const v = this.nearVehicle();
     if (v) return { label: v.own ? `${twoWheels(v.kind) ? 'Ride' : 'Drive'} your ${GARAGE[v.kind]?.name ?? HANDLING[v.kind].name}` : `Take the ${HANDLING[v.kind].name}`, run: () => this.takeVehicle(v) };
@@ -833,7 +882,7 @@ export class App {
     this.embark(12.5);
     this.sound.doors(false);
     this.sound.startEngine('bus');
-    this.ui.toast('Vaanga, vaanga! Ticket, ticket…');
+    this.ui.toast(bus.route ? `${bus.route.no} to ${bus.route.to}. Ticket, ticket…` : 'Vaanga, vaanga! Ticket, ticket…');
   }
 
   private boardTrain(train: Train) {
@@ -842,6 +891,125 @@ export class App {
     this.sound.doors(true);
     const st = this.metro.state(train);
     this.ui.toast(`${st.line.name}`);
+  }
+
+  /** A sightseeing flight: out over the western suburbs, round by the north, down the shore and home. */
+  private boardPlane() {
+    this.voice.hush();
+    const plane = this.airport.board();
+    this.aboard = { plane, from: this.t, told: '' };
+    this.embark(64);
+    this.follow.pitch = 0.12;
+    const f = this.airport.flight(plane);
+    this.voice.say(SAY.cabin(`Welcome aboard this ${LIVERIES[f.livery].name} flight. Please fasten your seat belt.`, 'வணக்கம். உங்கள் இருக்கை பட்டையை அணிந்துகொள்ளவும்.'));
+  }
+
+  private updatePlane(dt: number, a: { plane: number; from: number; told: string }) {
+    const p: PlanePose = this.airport.state(a.plane);
+    this.aboardAt.set(p.x, p.y, p.z);
+    const over = this.areaAt(p.x, p.z);
+    this.ui.setRide('riding', p.phase === 'tour' ? 'Land now' : p.phase === 'approach' || p.phase === 'landing' ? 'Landing…' : 'Taking off…', 'aboard');
+    this.ui.setAboard(p.phase === 'tour' ? `Over ${over}` : p.phase === 'approach' ? 'Coming in to land' : p.phase === 'landing' ? 'Welcome to Chennai' : 'Take-off');
+    this.ui.setSpeed(p.speed * 3.6, 330);
+    if (p.phase === 'approach' && a.told !== 'land') {
+      a.told = 'land';
+      this.voice.say(SAY.cabin('We will be landing in Chennai shortly. Please return to your seat.', 'இன்னும் சிறிது நேரத்தில் சென்னையில் தரையிறங்க உள்ளோம்.'));
+    }
+    const drag = this.input.consumeDrag();
+    const zoom = this.input.consumeZoom();
+    if (this.firstPerson) {
+      // From a window seat ahead of the wing.
+      this.glance(drag, false, dt);
+      const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(p.pitch, p.heading, p.roll, 'YXZ'));
+      this.camera.position.set(-2.3, 4.2, -3).applyMatrix4(m).add(this.aboardAt);
+      this.camera.rotation.set(-0.16 + this.look.pitch, p.heading + Math.PI / 2 + this.look.yaw, p.roll * 0.7, 'YXZ');
+      this.setLens(this.fov + 8, 0.3, dt);
+    } else {
+      this.follow.applyInput(drag, zoom);
+      this.follow.trail(p.heading + 0.55, 0.9, dt);
+      this.follow.target.copy(this.aboardAt).add(new THREE.Vector3(-Math.sin(p.heading) * 14, 4, -Math.cos(p.heading) * 14));
+      this.follow.update(dt, 90);
+      this.setLens(this.fov, 0.3, dt);
+    }
+    if (p.phase === 'taxi' && this.t - a.from > 40) this.getDown(true);
+  }
+
+  // --- announcements ------------------------------------------------------------------------------------------------
+
+  private callIn = 0;
+  private boardsIn = 0;
+  private hallNear = false;
+  /** What the loudspeakers around one have to say. */
+  private announce(dt: number) {
+    if (!this.voice || this.mode !== 'play' || this.travelling) return;
+    this.voice.update();
+    if (hall && (this.boardsIn -= dt) < 0) {
+      this.boardsIn = 4;
+      const h = this.eye.set(0, 0, -hall.d / 2).applyMatrix4(hall.m).distanceTo(this.focus);
+      this.hallNear = h < 75 && !this.aboard;
+      if (h < 220) this.writeBoards();
+    }
+    if ((this.callIn -= dt) > 0) return;
+    this.callIn = 0.6;
+    const a = this.aboard;
+    if (a) {
+      if ('train' in a) {
+        const s = this.metro.state(a.train);
+        if (s.at) this.voice.say(SAY.aboardHere(s.at.name));
+        else if (s.next && s.speed > 6 && this.t - a.from > 6) this.voice.say(SAY.aboardNext(s.next.name));
+      } else if ('bus' in a) {
+        const next = a.bus.stop ? null : this.traffic!.nextStop(a.bus);
+        if (next && a.bus.v > 2) this.voice.say(SAY.busNext(next.name));
+      }
+      return;
+    }
+    if (this.flight || this.drive) return;
+    const p = this.focus;
+    const s = this.metro.stationAt(p.x, p.y, p.z);
+    if (s) {
+      const due = this.metro.due(s);
+      const rail = this.metro.onGround(s);
+      for (const d of due) {
+        if (rail) {
+          if (d.left < 130 && !d.here) return this.voice.say(SAY.railNext(d.to, d.way > 0 ? 1 : 2, Math.floor(d.left / 60), s.name));
+        } else if (d.here) return this.voice.say(SAY.metroHere(d.to, s.name));
+        else if (d.left < 22) return this.voice.say(SAY.metroNext(d.to, s.name));
+      }
+      if (rail) this.voice.say(SAY.railSafe(s.name));
+      return;
+    }
+    if (this.hallNear) {
+      const out = this.airport.departures().filter((d) => d.phase === 'parked');
+      const soon = out[0];
+      const name = (f: { livery: string }) => LIVERIES[f.livery].name;
+      if (soon && soon.left < 420) return this.voice.say(SAY.lastCall(name(soon.f), soon.f.city, soon.f.bay));
+      if (out[1]) this.voice.say(SAY.boarding(name(out[1].f), out[1].f.city, out[1].f.bay));
+      const landed = this.airport.arrivals().at(-1);
+      if (landed && landed.left > 770) this.voice.say(SAY.landed(name(landed.f), landed.f.city, (landed.f.no % 4) + 1));
+      this.voice.say(SAY.bags());
+    }
+  }
+
+  private writeBoards() {
+    const at = (seconds: number) => {
+      const h = (((this.daylight.hour + seconds / 60) % 24) + 24) % 24;
+      return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
+    };
+    // A second at the airport stands for a minute on its boards.
+    const row = (f: { livery: string; city: string; bay: string }, left: number, gate: string, note: string) => ({ airline: LIVERIES[f.livery].name, city: f.city, time: at(left / 7), gate, note });
+    showFlights([
+      this.airport.departures().map(({ f, left, phase }) => row(f, left, f.bay, phase !== 'parked' ? 'Departed' : left < 420 ? 'Last call' : left < 520 ? 'Boarding' : 'On time')),
+      this.airport.arrivals().map(({ f, left }) => row(f, left, String((f.no % 4) + 1), left > 700 ? 'Landed' : left < 90 ? 'Landing' : 'On time')),
+    ]);
+  }
+
+  // --- greeting people ----------------------------------------------------------------------------------------------
+
+  /** Waves at whoever is about; palms together for someone close. */
+  private greet(only?: ReturnType<Greetings['under']>) {
+    if (!this.greetings || !this.player || this.flight || this.aboard || this.drive) return;
+    this.player.setWalkTarget(null);
+    this.greetings.greet(this.player.character, only ?? undefined);
   }
 
   private embark(distance: number) {
@@ -864,6 +1032,7 @@ export class App {
       this.sound.stopEngine();
       this.sound.doors(false);
     } else this.sound.doors(true);
+    this.voice.hush();
     this.aboard = null;
     p.object.visible = true;
     p.teleport(x, z, heading, y);
@@ -876,6 +1045,7 @@ export class App {
 
   private updateAboard(dt: number) {
     const a = this.aboard!;
+    if ('plane' in a) return this.updatePlane(dt, a);
     let heading: number;
     let speed: number;
     let label: string;
@@ -903,10 +1073,10 @@ export class App {
       this.aboardAt.set(s.x, s.y, s.z);
       heading = s.heading;
       speed = s.speed;
-      const under = s.y < 1;
+      const under = s.y < 0.2;
       where = s.at ? `${s.at.name}${under ? ' (underground)' : ''}` : s.next ? `Next: ${s.next.name}` : null;
       label = s.at ? 'Get off here' : a.wish ? 'Getting off at the next station' : 'Get off at the next station';
-      const L = 44;
+      const L = s.line.ground ? 95 : 44;
       front.set(s.x + Math.sin(heading) * L, s.y + 2.7, s.z + Math.cos(heading) * L);
       if (a.wish && s.at && this.t - a.from > 3) return this.getDown();
       if (!s.at && !s.next) a.wish = false;
@@ -941,6 +1111,15 @@ export class App {
   private getDown(force = false) {
     const a = this.aboard;
     if (!a) return;
+    if ('plane' in a) {
+      if (!force) return this.airport.shorten();
+      const h = hall!;
+      const q = new THREE.Vector3(0, 0, -5).applyMatrix4(h.m);
+      this.disembark(q.x, q.z, Math.atan2(h.m.elements[8], h.m.elements[10]), null);
+      this.ui.setAboard(null);
+      this.ui.toast('Chennai International Airport');
+      return;
+    }
     if ('bus' in a) {
       const v = a.bus;
       if (v.v > 0.3 && v.d >= 0 && !force) {
@@ -1083,6 +1262,8 @@ export class App {
   /** Shops that are open and places of worship at their hours, for the people who go there. */
   private *lively(x: number, z: number, reach: number) {
     if (this.shops) yield* this.shops.stands(x, z, reach);
+    if (this.metro) yield* this.metro.waiters(x, z, reach);
+    yield* travellers(x, z, reach);
     yield* this.worship.stands(x, z, reach, this.daylight.hour);
   }
 
@@ -1119,7 +1300,7 @@ export class App {
     const busy = near.reduce((n, v) => n + (v.v > 1 ? 1 : 0), 0);
     this.sound.around({
       sea: THREE.MathUtils.smoothstep(f.x - this.geo.coast(f.z), -230, -15) * (this.flight ? 0.3 : 1), speed: this.drive ? Math.abs(this.drive.speed) : this.flight ? 7 : 0,
-      x: f.x, y: this.flight ? this.flight.h * 0.35 : f.y, z: f.z, heading: Math.atan2(dir.x, dir.z), traffic: near, train: this.trainNear, temple: Math.max(0, temple), quiet: Math.max(0, 1 - busy / 7) * (this.flight ? 0.4 : 1) * (this.daylight.height > -2 ? 1 : 0) * (1 - this.daylight.rain), rain: this.daylight.rain, crickets: this.daylight.height < -4 ? 1 - this.daylight.rain : 0,
+      x: f.x, y: this.flight ? this.flight.h * 0.35 : f.y, z: f.z, heading: Math.atan2(dir.x, dir.z), traffic: near, train: this.trainNear, plane: this.airport.nearest(f.x, f.y, f.z), temple: Math.max(0, temple), quiet: Math.max(0, 1 - busy / 7) * (this.flight ? 0.4 : 1) * (this.daylight.height > -2 ? 1 : 0) * (1 - this.daylight.rain), rain: this.daylight.rain, crickets: this.daylight.height < -4 ? 1 - this.daylight.rain : 0,
     }, dt);
   }
 
@@ -1286,6 +1467,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
     else if (code === 'KeyC') this.toggleSky();
     else if (code === 'KeyT') this.ui.toggleDay();
     else if (code === 'KeyR') this.offer();
+    else if (code === 'KeyG') this.greet();
     else if (code === 'KeyH') this.horn();
     else if (code === 'KeyF') this.toggleRide();
     else if (code === 'KeyV') this.toggleView();
@@ -1307,6 +1489,9 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
       return;
     }
     if (this.drive) return;
+    // A tap on anyone else says hello.
+    const someone = this.greetings?.under(this.raycaster.ray);
+    if (someone) return this.greet(someone);
     const ground = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.player.position.y), ground)) {
       this.pendingMeet = null;
@@ -1323,8 +1508,8 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
       p.spot.place === this.areaAt(npc.position.x, npc.position.z) ? p.spot.place : `${p.spot.place}, ${this.areaAt(npc.position.x, npc.position.z)}`,
       this.met.has(p.id),
       () => {
-        npc.character.wave();
-        if (!this.drive) this.player?.character.wave();
+        npc.character.vanakkam();
+        if (!this.drive) this.player?.character.vanakkam();
         this.met.add(p.id);
         localStorage.setItem(MET_KEY, JSON.stringify([...this.met]));
         npc.setMet(true);
@@ -1387,8 +1572,36 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   }
 
   /** For automated checks: stands on the platform of the nearest working station as a train pulls in, or at the nearest bus stop. */
-  standAt(what: 'platform' | 'stop') {
+  standAt(what: 'platform' | 'stop' | 'gate' | 'climb' | 'land' | 'halt' | 'person'): string {
     const p = this.player!;
+    if (what === 'gate') {
+      const g = hall!.gate.clone().applyMatrix4(hall!.m);
+      p.teleport(g.x, g.z, 0);
+      return 'gate';
+    }
+    if (what === 'climb') {
+      if (this.aboard && 'plane' in this.aboard) this.airport.liftOff(this.aboard.plane);
+      return 'climb';
+    }
+    if (what === 'land') {
+      if (this.aboard && 'plane' in this.aboard) {
+        this.aboard.from -= 100;
+        this.airport.finish(this.aboard.plane);
+      }
+      return 'landed';
+    }
+    if (what === 'person') {
+      const h = this.greetings!.someone(p.position)!;
+      const [q, t] = [h.root.position, h.root.rotation.y];
+      p.teleport(q.x + Math.sin(t) * 2, q.z + Math.cos(t) * 2, t + Math.PI, q.y);
+      return 'person';
+    }
+    if (what === 'halt') {
+      const s = this.geo.meta.metro.stations.filter((q) => this.metro.onGround(q)).reduce((a, q) => (Math.hypot(q.x - p.position.x, q.z - p.position.z) < Math.hypot(a.x - p.position.x, a.z - p.position.z) ? q : a));
+      const e = this.metro.exit(s, this.metro.hail(s)!);
+      p.teleport(e.x, e.z, e.heading, e.y);
+      return s.name;
+    }
     if (what === 'stop') {
       const s = this.stops.nearest(p.position.x, p.position.z, 1e6)!;
       p.teleport(s.x + Math.sin(s.heading) * 3.4, s.z + Math.cos(s.heading) * 3.4, s.heading);
@@ -1404,7 +1617,7 @@ const aside = { x: -Math.cos(p.heading) * side, z: Math.sin(p.heading) * side };
   /** Read-only state for automated checks. */
   snapshot() {
     const p = this.player ? this.focus : this.spawn;
-    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'train') : null, sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, mine: this.traffic?.mine.kind, hanging: this.hangouts?.count ?? 0, open: [...(this.shops?.stands(p.x, p.z, 90) ?? [])].length, worship: this.worship?.count ?? 0, passenger: this.lift?.rider?.name ?? null, y: this.player?.position.y ?? 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
+    return { mode: this.mode, travelling: this.travelling, area: this.city ? this.areaAt(p.x, p.z) : '', outfit: this.outfit.id, driving: this.drive?.vehicle.kind ?? null, aboard: this.aboard ? ('bus' in this.aboard ? 'bus' : 'plane' in this.aboard ? 'plane' : 'train') : null, line: this.aboard && 'bus' in this.aboard ? (this.aboard.bus.route?.no ?? null) : null, said: this.voice?.last ?? '', greeted: this.greetings?.answered ?? 0, buses: this.traffic?.vehicles.filter((v) => v.route).map((v) => `${v.route!.no} to ${v.route!.to}`) ?? [], sky: !!this.flight, hour: this.daylight.hour, weather: this.daylight.weather, lamps: night.lamps.value, mine: this.traffic?.mine.kind, hanging: this.hangouts?.count ?? 0, open: [...(this.shops?.stands(p.x, p.z, 90) ?? [])].length, worship: this.worship?.count ?? 0, passenger: this.lift?.rider?.name ?? null, y: this.player ? this.focus.y : 0, firstPerson: this.firstPerson, x: p.x, z: p.z, speed: (this.drive ?? this.player)?.speed ?? 0, lean: this.drive?.pose.roll ?? 0, distance: this.follow.distance, yaw: this.follow.yaw };
   }
 
   private metCount() {

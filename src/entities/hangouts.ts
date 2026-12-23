@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { Rng } from '../core/rng';
 import type { BusStops } from '../world/busstops';
 import type { Colliders, Solid } from '../world/colliders';
+import { floors } from '../world/floors';
 import { terrain } from '../world/terrain';
 import { Ground } from '../world/tiles';
 import { PROP } from '../world/streetlife';
-import { reach, swing } from './ik';
+import { vanakkam } from './gestures';
 import type { Human, HumanLibrary, HumanLook, ModelId, Mood } from './humans';
 
 /** One person's place in a scene: position beside its anchor (which faces +Z), facing, and what they do there. */
@@ -54,6 +55,13 @@ const SCENES: Record<string, Part[][]> = {
   repair: [[{ x: 0.5, z: 1.45, face: 200, moods: ['Squat'], cast: SELLERS }, { x: -0.3, z: 1.6, face: 90, moods: ['Look', 'Talk'] }]],
   sewing: [[{ x: -0.35, z: 0.5, face: 0, moods: ['Sit'], cast: KEEPERS, y: -0.02 }, { x: 0.7, z: 1.6, face: 190, moods: TALK, cast: ['w-saree', 'w-saree2', 'w-kurti', 'w-kurti2'] }]],
   pump: [[{ x: -2.6, z: 1.3, face: 90, moods: ['Idle', 'Look'], cast: ['m-cap', 'm-shirt'] }, { x: 2.7, z: -1.2, face: -90, moods: ['Idle', 'Text'], cast: ['m-cap', 'm-shirt'] }]],
+  // At the airport: checking in, waiting on the seats, being dropped off, reading the board.
+  checkin: [[{ x: 0, z: -0.75, face: 0, moods: ['Idle', 'Talk2'], cast: ['w-shirt', 'm-office', 'w-tee', 'm-shirt'] }, { x: 0, z: 1.1, face: 180, moods: TALK }, { x: 0.5, z: 2.9, face: 185, moods: ['Text', 'Idle', 'Look'] }], [{ x: 0, z: -0.75, face: 0, moods: ['Idle', 'Look'], cast: ['w-shirt', 'm-office', 'w-tee', 'm-shirt'] }, { x: -0.2, z: 1.15, face: 178, moods: ['Listen', 'Idle'] }]],
+  seats: [[{ x: -0.8, z: 0.44, face: 0, moods: ['Sit'], y: 0.03 }, { x: 0.45, z: 0.44, face: 0, moods: ['Sit'], y: 0.03 }, { x: -0.15, z: -0.44, face: 180, moods: ['Sit'], y: 0.03 }], [{ x: 0.45, z: -0.44, face: 180, moods: ['Sit'], y: 0.03 }, { x: 2.4, z: 0.6, face: 60, moods: ['Call', 'Text'] }]],
+  kerb: [[{ x: -0.8, z: 0.4, face: 20, moods: ['Text', 'Look'] }, { x: 1.0, z: 0.2, face: -100, moods: TALK }, { x: 2.0, z: -0.1, face: 80, moods: HEAR }], [{ x: 0.2, z: 0.3, face: 0, moods: ['Call', 'Look'] }]],
+  // Waiting for the train.
+  platform: [[{ x: -0.6, z: 0, face: 0, moods: ['Look', 'Text'] }, { x: 0.7, z: 0.2, face: -70, moods: TALK }, { x: 1.5, z: 0, face: 80, moods: HEAR }], [{ x: 0, z: 0.1, face: 10, moods: ['Text', 'Call', 'Look'] }], [{ x: -0.4, z: 0, face: 20, moods: ['Idle', 'Look'] }, { x: 1.4, z: -0.2, face: -15, moods: ['Text'] }]],
+  reading: [[{ x: -1.2, z: 0.3, face: 0, moods: ['Look', 'Idle'] }, { x: 0.8, z: 0.7, face: -5, moods: ['Idle', 'Call'] }]],
   // At the temple, the church, the mosque.
   worship: [
     [{ x: -0.7, z: 1.6, face: 180, moods: ['Pray', 'Idle'], cast: ['w-saree', 'w-saree2', 'm-veshti', 'w-kurti'] }, { x: 0.5, z: 1.9, face: 178, moods: ['Pray', 'Idle'] }, { x: 1.7, z: 1.5, face: -90, moods: ['Squat'], cast: ['w-saree', 'w-saree2', 'm-lungi'] }],
@@ -64,7 +72,7 @@ const SCENES: Record<string, Part[][]> = {
 const OF_PROP: Record<number, string> = { [PROP.tea]: 'tea', [PROP.coconut]: 'coconut', [PROP.istri]: 'istri', [PROP.fruit]: 'fruit', [PROP.bench]: 'bench', [PROP.pillar]: 'chat' };
 
 /** Scenes with furniture of their own: whoever is close to it may stand against it. */
-const OWN = new Set(['tea', 'coconut', 'istri', 'fruit', 'bench', 'counter', 'till', 'door', 'repair', 'sewing', 'worship', 'pump']);
+const OWN = new Set(['tea', 'coconut', 'istri', 'fruit', 'bench', 'counter', 'till', 'door', 'repair', 'sewing', 'worship', 'pump', 'checkin', 'seats', 'kerb', 'reading', 'platform']);
 const FAR = 95;
 const GUESTS: ModelId[] = ['m-office', 'm-shirt', 'm-tee', 'm-checks', 'm-cap', 'm-kurta', 'm-polo', 'm-veshti', 'm-lungi', 'm-black', 'w-saree', 'w-saree2', 'w-kurti', 'w-kurti2', 'w-hijab', 'w-abaya', 'w-tee', 'w-shirt'];
 
@@ -88,6 +96,8 @@ interface Spot {
   z: number;
   turn: number;
   d: number;
+  /** Height of what they stand on, when it is not the street. */
+  y?: number;
 }
 
 /** People who are not going anywhere: at the tea stall, buying fruit, waiting for the bus, talking at the corner, sitting on the beach. */
@@ -104,7 +114,7 @@ export class Hangouts {
   private frame = 0;
   private rng: Rng;
 
-  constructor(lib: HumanLibrary, seed: number, crowd: number, private colliders: Colliders, private stands: (x: number, z: number, reach: number) => Iterable<{ x: number; z: number; kind: number; turn: number }>, private ground: (x: number, z: number) => Ground, private stops: BusStops, private more: (x: number, z: number, reach: number) => Iterable<{ id: string; x: number; z: number; turn: number; kind: string }>, looks: (rng: Rng, model: ModelId) => HumanLook) {
+  constructor(lib: HumanLibrary, seed: number, crowd: number, private colliders: Colliders, private stands: (x: number, z: number, reach: number) => Iterable<{ x: number; z: number; kind: number; turn: number }>, private ground: (x: number, z: number) => Ground, private stops: BusStops, private more: (x: number, z: number, reach: number) => Iterable<{ id: string; x: number; z: number; turn: number; kind: string; y?: number }>, looks: (rng: Rng, model: ModelId) => HumanLook) {
     const rng = (this.rng = new Rng(seed));
     this.group.name = 'hangouts';
     const models = GUESTS.filter((m) => lib.has(m));
@@ -191,9 +201,9 @@ export class Hangouts {
         a.home.set(px, pz);
         a.face = s.turn + THREE.MathUtils.degToRad(p.face);
         a.human.mood = mood === 'Pray' ? 'Idle' : mood;
-        a.human.pose = mood === 'Pray' ? pray : undefined;
+        a.human.pose = mood === 'Pray' ? (h) => vanakkam(h) : undefined;
         a.human.speaking = mood === 'Talk' || mood === 'Talk2' || mood === 'Call' ? 1 : 0;
-        a.human.root.position.set(px, terrain.height(px, pz) + (p.y ?? 0), pz);
+        a.human.root.position.set(px, (floors.at(px, pz, (s.y ?? 0) + 0.3) ?? terrain.height(px, pz)) + (p.y ?? 0), pz);
         a.human.root.rotation.set(0, a.face, 0);
         a.human.root.visible = true;
         a.glass.visible = mood === 'Drink';
@@ -242,32 +252,14 @@ export class Hangouts {
     }
   }
 
+  /** Everyone there now, for greetings. */
+  *present() {
+    for (const a of this.actors) if (a.scene) yield { human: a.human, scene: a.scene, low: ['Sit', 'Squat', 'Drink', 'Text', 'Call'].includes(a.human.mood) };
+  }
+
   get count() {
     return this.actors.filter((a) => a.scene).length;
   }
-}
-
-const X = new THREE.Vector3();
-const Y = new THREE.Vector3();
-const Z = new THREE.Vector3();
-const to = new THREE.Vector3();
-const pole = new THREE.Vector3();
-/** Palms together before the chest, head a little bowed. */
-function pray(h: Human) {
-  h.root.updateWorldMatrix(true, true);
-  h.root.matrixWorld.extractBasis(X, Y, Z);
-  const chest = h.bone('spine_03').getWorldPosition(new THREE.Vector3());
-  for (const side of ['l', 'r'] as const) {
-    const out = side === 'l' ? 1 : -1;
-    to.copy(chest).addScaledVector(Z, 0.25).addScaledVector(Y, 0.0).addScaledVector(X, out * 0.03);
-    pole.copy(Y).multiplyScalar(-1).addScaledVector(X, out * 0.9);
-    const hand = h.bone(`hand_${side}`);
-    reach(h.bone(`upperarm_${side}`), h.bone(`lowerarm_${side}`), hand, to, pole);
-    // Fingers up.
-    const tip = h.bone(`middle_01_${side}` as Parameters<Human['bone']>[0]).getWorldPosition(new THREE.Vector3()).sub(hand.getWorldPosition(to)).normalize();
-    swing(hand, new THREE.Quaternion().setFromUnitVectors(tip, pole.copy(Y).addScaledVector(Z, 0.25).normalize()));
-  }
-  swing(h.bone('head'), new THREE.Quaternion().setFromAxisAngle(X, 0.22));
 }
 
 /** Puts a small object into the right hand, against the palm. */

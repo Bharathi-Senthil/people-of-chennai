@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { look, vanakkam } from './gestures';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -187,6 +188,9 @@ export class Human {
   private running = 0;
   /** How long the steps are, 1 = as recorded. */
   private step = 1;
+  private greeting = { left: 0, k: 0 };
+  private gaze = { at: new THREE.Vector3(), left: 0, k: 0 };
+  private nodding = 0;
   private waving = 0;
   private waveLeft = 0;
   /** The mesh with eyelids, and when they next close. */
@@ -371,7 +375,16 @@ export class Human {
       b.position.copy(c.p);
     }
     this.mixer.update(dt);
-    if (this.pose) {
+    // Greetings and glances lie on top of whatever the body is doing.
+    const g = this.greeting;
+    g.left -= dt;
+    g.k = THREE.MathUtils.clamp(g.k + (g.left > 0 ? dt * 3.2 : -dt * 2.8), 0, 1);
+    const e = this.gaze;
+    e.left -= dt;
+    e.k += ((e.left > 0 ? 1 : 0) - e.k) * (1 - Math.exp(-dt * 5));
+    this.nodding = Math.max(0, this.nodding - dt);
+    const extra = g.k > 0 || e.k > 0.01 || this.nodding > 0;
+    if (this.pose || extra) {
       for (const b of this.bones.values()) {
         const c = this.clean.get(b);
         if (c) {
@@ -379,8 +392,30 @@ export class Human {
           c.p.copy(b.position);
         } else this.clean.set(b, { q: b.quaternion.clone(), p: b.position.clone() });
       }
-      this.pose(this);
+      this.pose?.(this);
+      if (e.k > 0.01 || this.nodding > 0) look(this, e.at, e.k, this.nodding > 0 ? Math.sin((1 - this.nodding / 0.75) * Math.PI * 2) ** 2 * 0.2 : 0);
+      if (g.k > 0) vanakkam(this, THREE.MathUtils.smootherstep(g.k, 0, 1));
     } else this.clean.clear();
+  }
+
+  /** Palms together for a moment. */
+  vanakkam() {
+    this.greeting.left = 1.9;
+  }
+
+  /** Looks at a point for some seconds. */
+  regard(at: THREE.Vector3, seconds: number) {
+    this.gaze.at.copy(at);
+    this.gaze.left = Math.max(this.gaze.left, seconds);
+  }
+
+  nod() {
+    this.nodding = 0.75;
+  }
+
+  /** Is this person answering someone just now? */
+  get greets() {
+    return this.waving > 0.1 || this.greeting.k > 0.1 || this.nodding > 0;
   }
 
   wave() {

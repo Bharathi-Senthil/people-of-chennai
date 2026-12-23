@@ -358,7 +358,6 @@ function bus(): Design {
     }
     pad(body, 0.12, 0.04, 1.0, at(X - 0.01, 0.5, z), '#c9a227', 'metal', 0.015);
   }
-  decal(body, 'busSide', 1.0, 0.25, at(X + 0.014, 2.66, doors[1] - 1.2, 0, Math.PI / 2));
   // Windscreen: two panes in rubber, visor, route board, wipers.
   const pane = (u: number, v: number, off = 0) => V((u - 0.5) * 2 * 1.13, 1.42 + v * 0.98, F + 0.066 - v * 0.03 + off);
   body.add(skin(20, 3, (u, v) => pane(u, v)), '#172227', 'window');
@@ -368,7 +367,6 @@ function bus(): Design {
   wiper(body, pane(0.3, 0.0, 0.03), pane(0.12, 0.72, 0.02));
   wiper(body, pane(0.7, 0.0, 0.03), pane(0.54, 0.72, 0.02));
   pad(body, 1.96, 0.32, 0.08, at(0, 2.64, L - 0.0), '#0c0d0e', 'rubber', 0.03);
-  decal(body, 'busBoard', 1.84, 0.23, at(0, 2.64, L + 0.0415));
   // Grille, bumper, tow eye.
   pad(body, 1.02, 0.36, 0.03, at(0, 0.9, F + 0.028), '#101113', 'rubber', 0.02);
   for (let i = 0; i < 6; i++) pad(body, 0.96, 0.022, 0.03, at(0, 0.77 + i * 0.054, F + 0.045), '#cfd2d5', 'chrome', 0.009);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshBuilder, boxAt, cylAt, limb } from './builder';
 import type { Colliders } from './colliders';
 import type { MatKey, Materials } from './materials';
+import { terminals } from './terminal';
 
 /**
  * The city's well-known modern buildings, each raised on its exact mapped outline and dressed after what one sees
@@ -21,12 +22,14 @@ export interface Part {
 export interface Site {
   id: string;
   parts: Part[];
+  /** What each part is called, for the airport's terminals. */
+  names?: string[];
 }
 
 type Extras = THREE.Object3D[];
 type Build = (b: MeshBuilder, c: Colliders, s: Site, extras: Extras, materials: Materials) => void;
 
-interface Wall {
+export interface Wall {
   /** Local frame: x along the wall (+ at its start), y up, z outwards. */
   m: THREE.Matrix4;
   len: number;
@@ -38,7 +41,7 @@ interface Wall {
 }
 
 /** The outline's walls, nearly straight runs joined up. */
-function walls(p: Part, least = 0.5): Wall[] {
+export function walls(p: Part, least = 0.5): Wall[] {
   let pts = p.shape.map(([x, z]) => new THREE.Vector2(p.x + x, p.z + z));
   if (THREE.ShapeUtils.area(pts) < 0) pts = pts.reverse();
   // Drop corners that turn by less than a few degrees over a short run.
@@ -69,7 +72,7 @@ function mass(b: MeshBuilder, c: Colliders, p: Part, h: number, roof = '#b9bab6'
 }
 
 /** Curtain wall: glass from y0 to y1 between x0 and x1, `z` proud of the wall. */
-function glass(b: MeshBuilder, w: Wall, x0: number, x1: number, y0: number, y1: number, color: string, z = 0.03, floor = 4, bay = 3) {
+export function glass(b: MeshBuilder, w: Wall, x0: number, x1: number, y0: number, y1: number, color: string, z = 0.03, floor = 4, bay = 3) {
   const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0);
   const uv = g.attributes.uv as THREE.BufferAttribute;
   const u = Math.max(1, Math.round((x1 - x0) / bay)) / 4;
@@ -106,7 +109,7 @@ function ribbons(b: MeshBuilder, w: Wall, x0: number, x1: number, y0: number, y1
 }
 
 /** A surface given point by point, seen from both sides. */
-function sheet(b: MeshBuilder, m: THREE.Matrix4, nu: number, nv: number, at: (u: number, v: number) => [number, number, number], color: string, key: MatKey, uv?: [number, number]) {
+export function sheet(b: MeshBuilder, m: THREE.Matrix4, nu: number, nv: number, at: (u: number, v: number) => [number, number, number], color: string, key: MatKey, uv?: [number, number]) {
   const g = new THREE.BufferGeometry();
   const pos: number[] = [];
   const tex: number[] = [];
@@ -160,6 +163,7 @@ const WHITE = '#eef0ef';
 
 const BUILD: Record<string, Build> = {
   /** TIDEL Park: white grid around a great sheet of blue glass, a hanging glass box on top and a column of crosses. */
+  airport: (b, c, s, extras) => terminals(b, c, s, extras),
   tidel(b, c, s, extras) {
     s.parts.forEach((p, k) => {
       const h = k ? 24 : 51.7;

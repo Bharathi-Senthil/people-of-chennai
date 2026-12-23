@@ -32,25 +32,25 @@ WORDS = [
     (r'sweets|baker|cake|puffs', 'bakery'), (r'\btea\b|chai|theneer|coffee', 'tea'), (r'biriyani|biryani|bhavan|mess\b|hotel .*(veg|briyani)|restaurant|unavagam', 'restaurant'), (r'provision|maligai|super ?market|mart\b|stores?$', 'convenience'),
     (r'fish|mutton|chicken', 'butcher'), (r'jewel|gold house', 'jewelry'), (r'xerox|print|stationer', 'copyshop'), (r'finance|gold loan', 'bank'),
 ]
-NOT = re.compile(r'\b(pvt|private|ltd|limited|llp|solutions?|technolog|consult|enterprises?|corporate|head office|factory|manufactur|suppl|export|industr|engineer|insurance|academy|trust|dealer in|in chennai|dr\.?|mr\.?)\b', re.I)
+NOT = re.compile(r'\b(pvt|private|ltd|limited|llp|solutions?|technolog|consult|enterprises?|corporate|head office|factory|manufactur|suppl|export|industr|engineer|insurance|academy|trust|dealer in|in chennai|dr\.?|mr\.?|\w+ologist|housing|training|automation|update|classes|astrolog\w*|escorts?|massage)\b', re.I)
 # Pins that are plainly somewhere else or not a shop (checked by hand, area by area).
 WRONG = {'Ideas2IT Technologies', 'Therm O Pack', 'Smart Aerokidz', 'Caresoft Technologies', 'Precimeasure', 'Royal Industries', 'Orderrabbit', 'Auction Bridge', 'RR Tower 2', 'Cookieman India', 'United Colors of Benetton',
          'Olympia Tech Services', 'Miot Hospitals', 'Choki Dhani', 'Easeroom', 'Venticare Medical Inc', 'Cleartouch', 'royaltvs_ekkatuthangal', 'Royaloak Furniture Vellore', 'Sintex', 'Hotel Hilton', 'Cavinkare Research Centre',
          'Ekkaduthangal Gandhi Nagar', 'MSM-Gunidy', 'Vintage Bank', 'Saidapet Branch ATM', 'Snack Shop', 'Lakshmi Datsun', 'Hans Ford', 'Bikersbrewcafe', 'M. Bilal Husain and Company', 'Rafael store chennai', 'Madras Prop Store',
-         'Steps Garment Finishing Equipments', 'Avana', 'VGroups', 'Sudha IVF Fertility Centre', 'MK Home Health Care Hospital', 'Ekkattuthangal', 'Desire Chettinad Restaurant'}
+         'Steps Garment Finishing Equipments', 'Avana', 'VGroups', 'Sudha IVF Fertility Centre', 'MK Home Health Care Hospital', 'Ekkattuthangal', 'Desire Chettinad Restaurant', 'ayyangar', 'gurusamy', 'muniyandi', 'balaji'}
 KEEP = re.compile(r'bank|finance|service cent|showroom|arena|motors|hyundai|kia|tata|nissan|renault|tvs|toyota', re.I)
 
 
 FAITH = {'hindu_place_of_worship': 'temple', 'christian_place_of_worship': 'church', 'muslim_place_of_worship': 'mosque'}
 
 
-def main(src, out, out2):
+def main(src, out, out2, least=LEAST):
     seen, kept = [], []
     rows = pq.read_table(src).to_pylist()
     for r in rows:
         name = ((r['names'] or {}).get('primary') or '').strip()
         cat = (r.get('basic_category') or (r.get('categories') or {}).get('primary') or '')
-        if not name or (r['confidence'] or 0) < LEAST or cat not in TRADE:
+        if not name or (r['confidence'] or 0) < float(least) or cat not in TRADE:
             continue
         # Trade names are cut at the first dash or bracket: "Sangeetha Gadgets - Ekkaduthangal (Bus Stop)".
         short = re.split(r'\s+[-|–]\s+|\s*[(,|]', name)[0].strip()
@@ -78,4 +78,4 @@ def main(src, out, out2):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:])

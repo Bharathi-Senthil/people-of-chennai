@@ -10,6 +10,8 @@
     {"name": "Sholinganallur to ELCOT", "half": 900, "line": [[12.901, 80.2275], [12.91, 80.208]]},
     {"name": "Inner Ring Road and Anna Nagar", "half": 750, "line": [[13.0085, 80.2125], [13.0355, 80.2111], [13.05, 80.212], [13.0735, 80.1949], [13.085, 80.209], [13.084, 80.222]]},
     {"name": "Ekkatuthangal", "half": 1000, "line": [[13.0125, 80.2055], [13.0285, 80.2065]]},
+    {"name": "Velachery", "half": 1350, "line": [[12.9935, 80.2215], [12.968, 80.2205]]},
+    {"name": "Perambur to Villivakkam", "half": 1250, "line": [[13.1, 80.258], [13.108, 80.243], [13.106, 80.208]]},
     {"name": "Ambattur Industrial Estate", "half": 900, "line": [[13.0735, 80.1949], [13.083, 80.181], [13.096, 80.166]]},
     {"name": "High Road, Anna Nagar to Avadi", "half": 850, "line": [[13.085, 80.209], [13.1, 80.19], [13.106, 80.17], [13.113, 80.152], [13.1165, 80.13], [13.12, 80.105]]},
     {"name": "Ambattur Industrial Estate to Ambattur", "half": 900, "line": [[13.096, 80.166], [13.113, 80.152]]},

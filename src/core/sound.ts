@@ -30,6 +30,8 @@ export interface Around {
   traffic: Array<{ x: number; z: number; v: number; kind: string }>;
   /** Distance to the closest moving train and its speed. */
   train: { d: number; v: number } | null;
+  /** The loudest aeroplane: 0..1, and its height. */
+  plane: { loud: number; high: number } | null;
   /** Metres to the closest temple. */
   temple: number;
   /** 0..1: trees and few cars. */
@@ -58,6 +60,8 @@ export class Sound {
   private sea?: GainNode;
   private rail?: GainNode;
   private rainOn?: GainNode;
+  private jet?: { gain: GainNode; filter: BiquadFilterNode };
+  private whine?: { o: OscillatorNode; gain: GainNode };
   private hush?: GainNode;
   private passing: Passing[] = [];
   private nextWave = 0;
@@ -96,6 +100,15 @@ export class Sound {
     this.wind = this.bed(700, 0.4).gain;
     this.rail = this.bed(240, 0.6).gain;
     this.rainOn = this.bed(1900, 0.35).gain;
+    this.jet = this.bed(260, 0.35);
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 1900;
+    const w = ctx.createGain();
+    w.gain.value = 0;
+    o.connect(w).connect(this.out);
+    o.start();
+    this.whine = { o, gain: w };
     // Crickets: a thin high shimmer.
     this.hush = this.bed(4600, 9).gain;
     this.sea = ctx.createGain();
@@ -199,6 +212,11 @@ export class Sound {
       this.horn(engineOf(q.v.kind), 0.16 * (1 - q.d / 60));
     }
     this.rail!.gain.setTargetAtTime(a.train ? Math.max(0, 1 - a.train.d / 110) ** 1.6 * Math.min(1, a.train.v / 9) * 0.55 : 0, t, 0.3);
+    // Jets: a roar that fills the sky, a thin whine when they are close on the ground.
+    const j = a.plane?.loud ?? 0;
+    this.jet!.gain.gain.setTargetAtTime(j * 1.5, t, 0.5);
+    this.jet!.filter.frequency.setTargetAtTime(170 + j * 420, t, 0.5);
+    this.whine!.gain.gain.setTargetAtTime(a.plane && a.plane.high < 30 ? j * 0.012 : 0, t, 0.5);
     // Birds where there are trees and little traffic.
     if (a.quiet > 0.35 && (this.nextBird -= dt) < 0) {
       this.nextBird = 5 + Math.random() * 14;
@@ -262,6 +280,13 @@ export class Sound {
     if (!this.ctx) return;
     this.puff(1900, 0.6, 0.05, 0.5, 0.12);
     if (chime) for (const [i, f] of [659, 523].entries()) this.tone([f, f * 2], 0.15 + i * 0.4, 0.9, 'sine', 0.06, true);
+  }
+
+  /** Before an announcement: the metro's two notes, the railway's three, the airport's four. */
+  chime(kind: 'metro' | 'rail' | 'air') {
+    if (!this.ctx) return;
+    const notes = { metro: [659, 523], rail: [523, 659, 784], air: [784, 659, 523, 659] }[kind];
+    notes.forEach((f, i) => this.tone([f, f * 2], i * (kind === 'metro' ? 0.4 : 0.27), kind === 'air' ? 1.3 : 0.95, 'sine', 0.055, true));
   }
 
   startEngine(kind: EngineKind) {

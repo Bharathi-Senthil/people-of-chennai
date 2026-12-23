@@ -19,7 +19,7 @@ export interface Landmark {
   shape?: Array<[number, number]>;
   size?: number;
   /** 'it' for IT parks and junctions, 'metro' for stations; landmarks have none. */
-  kind?: 'it' | 'metro';
+  kind?: 'it' | 'metro' | 'rail' | 'area';
   /** Part of town, for IT parks. */
   area?: string;
   /** Height of a campus's blocks; junctions have none. */
@@ -99,7 +99,8 @@ export class Geo {
     return (this.all ??= [
       ...this.meta.landmarks,
       ...this.meta.campuses,
-      ...this.meta.metro.stations.map((s) => ({ id: `metro-${s.line}-${s.name}`, name: s.name, icon: '🚇', kind: 'metro' as const, x: s.x, z: s.z, size: 14, area: s.open ? undefined : 'opening soon' })),
+      ...SHOPPING.map(([name, x, z, angle]) => ({ id: `area-${name}`, name, icon: '🛍️', kind: 'area' as const, x, z, angle, size: 12 })),
+      ...this.meta.metro.stations.map((s) => ({ id: `metro-${s.line}-${s.name}`, name: s.name, icon: this.meta.metro.lines[s.at[0]].ground ? '🚆' : '🚇', kind: this.meta.metro.lines[s.at[0]].ground ? ('rail' as const) : ('metro' as const), x: s.x, z: s.z, size: 14, area: s.open ? undefined : 'opening soon' })),
     ]);
   }
 
@@ -140,7 +141,7 @@ const AREAS: Array<[string, number, number]> = [
   ['Guindy', 13.008, 80.226], ['Adyar', 13.0055, 80.2565], ['Besant Nagar', 12.9995, 80.2665], ['Theosophical Society', 13.009, 80.268], ['Egmore', 13.0735, 80.2595],
   ['Pudupet', 13.069, 80.265], ['Chetpet', 13.0715, 80.243], ['Kilpauk', 13.083, 80.24], ['Purasawalkam', 13.087, 80.2555], ['Vepery', 13.0835, 80.264],
   ['Park Town', 13.082, 80.275], ['George Town', 13.0905, 80.2845], ['Fort St. George', 13.0795, 80.287], ['Island Grounds', 13.073, 80.2795], ['Chintadripet', 13.0735, 80.27],
-  ['Aminjikarai', 13.072, 80.223],
+  ['Aminjikarai', 13.072, 80.223], ['Perambur', 13.109, 80.244], ['Vyasarpadi', 13.112, 80.259], ['Villivakkam', 13.107, 80.208], ['Ayanavaram', 13.098, 80.233],
   ['Taramani', 12.986, 80.243], ['Perungudi', 12.966, 80.244], ['Thoraipakkam', 12.942, 80.234], ['Karapakkam', 12.916, 80.229], ['Sholinganallur', 12.9, 80.2275], ['Semmancheri', 12.873, 80.2255],
   ['Navalur', 12.847, 80.226], ['Siruseri', 12.828, 80.218], ['Velachery', 12.98, 80.219], ['Ekkattuthangal', 13.018, 80.206], ['Guindy Estate', 13.013, 80.209], ['Nandambakkam', 13.016, 80.19],
   ['Manapakkam', 13.021, 80.177], ['Porur', 13.0355, 80.158], ['Ramapuram', 13.03, 80.18], ['Valasaravakkam', 13.042, 80.178], ['Iyyappanthangal', 13.038, 80.137], ['Kattupakkam', 13.042, 80.126],
@@ -149,4 +150,34 @@ const AREAS: Array<[string, number, number]> = [
   ['Tambaram', 12.925, 80.119], ['MEPZ', 12.943, 80.123], ['Perungalathur', 12.905, 80.095], ['Vandalur', 12.89, 80.081], ['Urapakkam', 12.867, 80.069], ['Guduvanchery', 12.845, 80.06],
   ['Avadi', 13.119, 80.102], ['HVF Estate', 13.134, 80.108], ['Vel Tech, Avadi', 13.177, 80.098], ['Kovilpadagai', 13.152, 80.099], ['Ambattur', 13.114, 80.153], ['Thirumullaivoyal', 13.121, 80.132], ['Korattur', 13.108, 80.184], ['Padi', 13.1, 80.192],
   ['Kattankulathur', 12.825, 80.046], ['Pallikaranai', 12.948, 80.208], ['Thirumudivakkam Road', 12.955, 80.175],
+];
+
+/** The busiest shopping street of each part of town, counted from the shops on the map: x, z and the way it runs. */
+const SHOPPING: Array<[string, number, number, number]> = [
+  ['Adyar', -1988.0, 2937.1, -0.03],
+  ['Ambattur', -12841.2, -9495.0, 4.64],
+  ['Anna Nagar', -5956.6, -5371.5, -1.49],
+  ['Ashok Nagar', -6291.6, 38.5, 3.1],
+  ['Avadi', -18105.9, -9017.1, 3.11],
+  ['Besant Nagar', 87.5, 3626.1, 1.56],
+  ['Chromepet', -14278.3, 9666.5, -0.86],
+  ['Egmore', -1154.3, -4183.9, -0.81],
+  ['George Town', 1255.8, -6290.5, 2.98],
+  ['Kodambakkam', -4764.2, -1452.5, 1.27],
+  ['Koyambedu', -7479.6, -4350.5, 4.59],
+  ['Mylapore', -252.5, -534.9, 3.15],
+  ['Nungambakkam', -2941.6, -2507.5, 1.52],
+  ['Pallavaram', -13321.9, 7023.4, 3.77],
+  ['Perambur', -3277.1, -8564.7, 1.28],
+  ['Porur', -12226.8, -277.3, -0.96],
+  ['Purasawalkam', -1280.0, -5879.3, -1.45],
+  ['Royapettah', -672.9, -2802.8, -1.49],
+  ['Saidapet', -4958.1, 1267.8, 3.55],
+  ['Sholinganallur, OMR', -4628.1, 14694.5, 4.66],
+  ['T. Nagar', -3469.7, -788.2, 1.43],
+  ['Tambaram', -16636.9, 11660.5, -0.11],
+  ['Thoraipakkam, OMR', -3551.1, 10134.7, 1.32],
+  ['Triplicane', 486.4, -2874.6, 4.64],
+  ['Vadapalani', -6513.0, -1814.3, 3.08],
+  ['Velachery', -5222.8, 5661.5, 3.05],
 ];

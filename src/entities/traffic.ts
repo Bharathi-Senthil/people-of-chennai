@@ -3,6 +3,7 @@ import { Rng } from '../core/rng';
 import type { Materials } from '../world/materials';
 import type { Signals } from '../world/signals';
 import { night } from '../core/night';
+import { RouteBoard, type BusRoutes, type Route } from '../world/busroutes';
 import type { BusStop, BusStops } from '../world/busstops';
 import { Road, type Streets } from '../world/streets';
 import { terrain } from '../world/terrain';
@@ -68,6 +69,8 @@ export interface Vehicle {
   stop?: BusStop | null;
   held?: number;
   served?: number;
+  /** Buses: the line they are running on. */
+  route?: Route | null;
   /** Someone aboard wants to get down here and now. */
   halt?: boolean;
   /** The viewer is riding in it. */
@@ -98,6 +101,12 @@ export class Traffic {
   private owned = new Map<Kind, Vehicle>();
   mine!: Vehicle;
   stops?: BusStops;
+  /** Real bus lines, and what each bus has on its boards. */
+  routes?: BusRoutes;
+  private signsOf = new Map<Vehicle, RouteBoard>();
+  /** Where streets cross the railway, by edge: distance along it, x, z; and whether a train is near a point. */
+  private gates = new Map<number, Array<[number, number, number]>>();
+  barrier?: (x: number, z: number) => boolean;
   private fleets = new Map<Kind, Fleet>();
   private rng: Rng;
   private lanes = new Map<number, Vehicle[]>();
@@ -156,6 +165,20 @@ export class Traffic {
     this.group.add(this.beams);
     for (const v of this.owned.values()) this.stow(v);
     this.park(0, 0, 0);
+  }
+
+  crossings(list: Array<[number, number, number, number]>) {
+    for (const [e, s, x, z] of list) {
+      const l = this.gates.get(e);
+      if (l) l.push([s, x, z]);
+      else this.gates.set(e, [[s, x, z]]);
+    }
+  }
+
+  /** Puts a bus on one of the lines that run along its street, if any does. */
+  private assign(v: Vehicle) {
+    const l = this.routes?.along(v.d) ?? [];
+    v.route = l.length ? l[Math.floor(this.rng.next() * l.length)] : null;
   }
 
   private stow(v: Vehicle) {
@@ -248,7 +271,8 @@ export class Traffic {
     let total = 0;
     for (const e of s.within(x - SPAWN_FAR, z - SPAWN_FAR, x + SPAWN_FAR, z + SPAWN_FAR)) {
       if (!this.allowed(v.kind, e) || s.length[e] < 9) continue;
-      total += s.length[e] * [9, 9, 8, 6, 4, 1.2, 1.2, 0.6][s.cls[e]];
+      const line = v.kind === 'bus' && this.routes && (this.routes.along(e * 2).length || this.routes.along(e * 2 + 1).length);
+      total += s.length[e] * [9, 9, 8, 6, 4, 1.2, 1.2, 0.6][s.cls[e]] * (line ? 25 : 1);
       options.push(e, total);
     }
     const p = { x: 0, z: 0, dx: 0, dz: 0 };
@@ -257,13 +281,15 @@ export class Traffic {
       let i = 0;
       while (options[i + 1] < r) i += 2;
       const e = options[i];
-      const d = e * 2 + (s.oneway[e] || this.rng.chance(0.5) ? 0 : 1);
+      let d = e * 2 + (s.oneway[e] || this.rng.chance(0.5) ? 0 : 1);
+      if (v.kind === 'bus' && !s.oneway[e] && this.routes && !this.routes.along(d).length && this.routes.along(d ^ 1).length) d ^= 1;
       const at = this.rng.range(0.15, 0.85) * s.length[e];
       s.sample(d, at, p);
       const dist = Math.hypot(p.x - x, p.z - z);
       if (dist < near || dist > SPAWN_FAR) continue;
       if (this.vehicles.some((o) => o !== v && o.d >= 0 && Math.hypot(o.x - p.x, o.z - p.z) < 6 + (this.length(o) + this.length(v)) / 2)) continue;
       Object.assign(v, { d, s: at, plan: [], prev: -1, v: v.top * 0.5, a: 0, wait: 0, grown: 0, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), off: this.offset(v.kind, v.index, e) });
+      if (v.kind === 'bus') this.assign(v);
       this.think(v);
       this.pose(v, Infinity);
       return;
@@ -278,6 +304,8 @@ export class Traffic {
   /** Chooses the next few edges: mostly straight on, along the bigger road. */
   private think(v: Vehicle) {
     const s = this.streets;
+    // Off its line, and nobody near enough to see the board change: it takes up another.
+    if (v.kind === 'bus' && !v.boarded && (!v.route || !v.route.on.has(v.d)) && Math.hypot(v.x - this.eye.x, v.z - this.eye.z) > 70) this.assign(v);
     let ahead = s.length[v.d >> 1] - v.s;
     for (const d of v.plan) ahead += s.length[d >> 1];
     const a = { x: 0, z: 0, dx: 0, dz: 0 };
@@ -292,7 +320,7 @@ export class Traffic {
         s.sample(d, 0, b);
         const straight = a.dx * b.dx + a.dz * b.dz;
         if (straight < -0.75) continue;
-        const k = straight * 1.3 - s.cls[d >> 1] * 0.22 + this.rng.next() * 1.5;
+        const k = straight * 1.3 - s.cls[d >> 1] * 0.22 + this.rng.next() * 1.5 + (v.route?.on.has(d) ? 8 : 0);
         if (k > score) {
           score = k;
           best = d;
@@ -461,8 +489,15 @@ export class Traffic {
     const s = Math.max(1, back - 85);
     st.sample(path[0], s, p);
     Object.assign(spare, { d: path[0], s, plan: path.slice(1), prev: -1, v: 7, a: 0, wait: 0, grown: 0, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), off: this.offset('bus', spare.index, path[0] >> 1), served: -1, stop: null, held: 0 });
+    const lines = this.routes?.along(stop.d) ?? [];
+    spare.route = lines.length ? lines[Math.floor(this.rng.next() * lines.length)] : null;
     this.pose(spare, Infinity);
     return true;
+  }
+
+  /** The bus on its way to a stop, or standing at it. */
+  comingTo(stop: BusStop) {
+    return this.vehicles.find((v) => v.kind === 'bus' && !v.free && v.d >= 0 && this.nextStop(v)?.id === stop.id) ?? null;
   }
 
   private weigh(d: number, onto: number, p: { dx: number; dz: number }, q: { x: number; z: number; dx: number; dz: number }, take: (d: number, k: number) => void) {
@@ -498,6 +533,10 @@ export class Traffic {
         const g = base + o.s;
         if (o === v || g <= 0 || !same(o, e)) continue;
         see(g - nose - this.length(o) / 2, o.v);
+      }
+      for (const [s, x, z] of this.gates.get(e) ?? []) {
+        const line = base + (d & 1 ? st.length[e] - s : s) - 8 - nose;
+        if (line > -1.5 && line < 45 && this.barrier?.(x, z)) see(Math.max(line, 0.05), 0);
       }
       const end = base + st.length[e];
       const n = st.end(d);
@@ -577,6 +616,7 @@ export class Traffic {
     this.eye = { x: at.x, z: at.z };
     if (camera) this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const f of this.fleets.values()) f.begin();
+    for (const b of this.signsOf.values()) b.group.visible = false;
     this.beams.count = 0;
     const dark = night.lamps.value;
     this.beams.visible = dark > 0.05;
@@ -759,6 +799,17 @@ export class Traffic {
     this.p.y += bounce;
     this.body.compose(this.p, this.qt.setFromEuler(this.e.set(v.pitch, v.heading, lean + Math.sin(v.spin * 0.9 + v.phase) * 0.006 * shake, 'YXZ')), this.one);
     this.fleet(v).add(v.index, this.base, this.body, v.spin, v.steer, this.close);
+    if (v.kind === 'bus') {
+      let b = this.signsOf.get(v);
+      if (!b) {
+        this.signsOf.set(v, (b = new RouteBoard()));
+        this.group.add(b.group);
+      }
+      b.write(v.route ?? null);
+      b.group.visible = true;
+      b.group.matrix.copy(this.body);
+      b.group.matrixWorldNeedsUpdate = true;
+    }
     this.shine(v);
   }
 

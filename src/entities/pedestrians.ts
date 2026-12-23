@@ -39,6 +39,8 @@ export interface Walker {
   phase: number;
   pending: number;
   stuck: number;
+  /** Stopped to greet someone, seconds left. */
+  pause?: number;
   /** Not out at this hour. */
   home?: boolean;
   /** Gone for a ride. */
@@ -87,6 +89,11 @@ export class Pedestrians {
   /** Someone on a scooty has stopped beside this person: they stop too and look round. */
   hail(w: Walker | null) {
     this.hailed = w;
+  }
+
+  /** Everyone in the street now. */
+  *out() {
+    for (const w of this.walkers) if (w.d >= 0 && !w.away) yield w;
   }
 
   near(x: number, z: number, reach: number) {
@@ -183,7 +190,8 @@ export class Pedestrians {
       }
       // Walk towards a point a little way along the path; corners round themselves.
       const goal = this.lane(w, w.s + 1.3);
-      const stopped = w === this.hailed;
+      if (w.pause) w.pause = Math.max(0, w.pause - dt);
+      const stopped = w === this.hailed || !!w.pause;
       const want = stopped ? Math.atan2(at.x - pos.x, at.z - pos.z) : Math.atan2(goal.x - pos.x, goal.z - pos.z);
       root.rotation.y += Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y)) * (1 - Math.exp(-dt * 5));
       const blocked = player && (pos.x + Math.sin(root.rotation.y) * 0.9 - player.x) ** 2 + (pos.z + Math.cos(root.rotation.y) * 0.9 - player.z) ** 2 < 0.8;

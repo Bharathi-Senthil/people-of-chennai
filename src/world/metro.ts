@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBuilder, boxAt, cylAt } from './builder';
+import { MeshBuilder, boxAt, cylAt, limb } from './builder';
 import type { Colliders } from './colliders';
 import { floors } from './floors';
 import type { MatKey, Materials } from './materials';
@@ -11,6 +11,8 @@ export interface MetroLine {
   color: string;
   /** Running; the others are being built. */
   open: boolean;
+  /** Suburban railway: on the ground, longer trains, open platforms. */
+  ground?: boolean;
   /** x, z, height of the track, every 12 m or so. Below zero is a tunnel. */
   pts: number[];
 }
@@ -23,6 +25,8 @@ export interface MetroStation {
   z: number;
   h: number;
   angle: number;
+  /** Name in Tamil, where the map has it. */
+  ta?: string;
   /** Line index and distance along it. */
   at: [number, number];
 }
@@ -30,6 +34,8 @@ export interface MetroStation {
 export interface MetroMap {
   lines: MetroLine[];
   stations: MetroStation[];
+  /** Where streets cross the suburban tracks: edge, distance along it, x, z. */
+  gates?: Array<[number, number, number, number]>;
 }
 
 const HALF = 4.7; // half the width of the deck
@@ -40,6 +46,11 @@ const SPEED = 21;
 const DWELL = 16;
 const HEADWAY = 95; // seconds between trains
 const REACH = 950;
+/** A suburban train: nine coaches, tracks further apart, platforms at the height of the doors. */
+const EMU = { car: 20.7, cars: 9, track: 2.75, deck: 0.92 };
+const ofTrack = (t: { ground?: boolean }) => (t.ground ? EMU : { car: CAR, cars: CARS, track: TRACK, deck: 1.05 });
+/** Trains no longer than this piece of line exist on it. */
+const running = (t: { open: boolean; length: number }) => t.open && t.length >= 3000;
 const CHUNK = 20; // points per built piece
 
 /** A train someone may ride: which line, direction and place in the timetable. */
@@ -86,6 +97,9 @@ export class Metro {
   private queue: Array<{ key: string; d: number; make: () => THREE.Group }> = [];
   private cars: THREE.InstancedMesh[] = [];
   private tint: THREE.InstancedMesh[] = [];
+  private coaches: THREE.InstancedMesh[] = [];
+  /** Trains near the last viewer, for the crossings. */
+  private seen: Array<{ x: number; z: number; v: number; half: number }> = [];
   private at = new THREE.Vector2(Infinity, Infinity);
   private t = 40;
   /** Pier positions built, and those with no room for one between the lanes. */
@@ -108,6 +122,17 @@ export class Metro {
       return { ...l, n, run, length: run[n - 1], stops: ends, names: [null, ...here, null], time };
     });
     this.makeCars();
+    this.makeCoaches();
+  }
+
+  /** Is this station on the suburban railway? */
+  onGround(s: MetroStation) {
+    return !!this.map.lines[s.at[0]].ground;
+  }
+
+  /** Whether a train is at, or coming to, a point where a street crosses the rails. */
+  barrier(x: number, z: number) {
+    return this.seen.some((t) => t.v > 0.5 ? Math.hypot(t.x - x, t.z - z) < t.half + 95 : Math.hypot(t.x - x, t.z - z) < t.half + 6);
   }
 
   /** Position, height and direction at a distance along a line. */
@@ -167,7 +192,7 @@ export class Metro {
     const p = { x: 0, y: 0, z: 0, dx: 0, dz: 0 };
     this.sample(t, r.way > 0 ? s : t.length - s, p);
     return {
-      x: p.x + p.dz * TRACK * r.way, y: p.y, z: p.z - p.dx * TRACK * r.way, heading: Math.atan2(p.dx * r.way, p.dz * r.way), line: t,
+      x: p.x + p.dz * ofTrack(t).track * r.way, y: p.y, z: p.z - p.dx * ofTrack(t).track * r.way, heading: Math.atan2(p.dx * r.way, p.dz * r.way), line: t,
       speed: at >= 0 ? 0 : Math.abs(this.place(m, Math.min(t.time - 0.01, time + 0.5)) - s) * 2, at: at >= 0 ? m.names[at] : null, next: m.names[next] ?? null,
     };
   }
@@ -177,7 +202,7 @@ export class Metro {
     let best: { d: number; v: number } | null = null;
     for (let i = 0; i < this.tracks.length; i++) {
       const t = this.tracks[i];
-      if (!t.open || t.length < 3000) continue;
+      if (!running(t)) continue;
       for (const way of [1, -1] as const) for (let k = 0; k < Math.ceil(t.time / HEADWAY); k++) {
         const s = this.state({ track: i, way, k });
         const d = Math.hypot(s.x - x, s.z - z);
@@ -191,7 +216,7 @@ export class Metro {
   boardable(x: number, y: number, z: number): Train | null {
     for (let i = 0; i < this.tracks.length; i++) {
       const t = this.tracks[i];
-      if (!t.open || t.length < 3000 || !t.names.some((s) => s && s.h > 5 && Math.abs(s.h + 1.05 - y) < 0.8 && Math.hypot(s.x - x, s.z - z) < 70)) continue;
+      if (!t.open || t.length < 3000 || !t.names.some((s) => s && (s.h > 5 || t.ground) && Math.abs(s.h + ofTrack(t).deck - y) < 0.8 && Math.hypot(s.x - x, s.z - z) < (t.ground ? 110 : 70))) continue;
       for (const way of [1, -1] as const) for (let k = 0; k < Math.ceil(t.time / HEADWAY); k++) {
         const s = this.state({ track: i, way, k });
         if (!s.at) continue;
@@ -199,7 +224,7 @@ export class Metro {
         const dz = z - s.z;
         const along = dx * Math.sin(s.heading) + dz * Math.cos(s.heading);
         const across = dx * Math.cos(s.heading) - dz * Math.sin(s.heading);
-        if (Math.abs(along) < (CARS * CAR) / 2 && Math.abs(across) < 6.5) return { track: i, way, k };
+        if (Math.abs(along) < (ofTrack(t).cars * ofTrack(t).car) / 2 && Math.abs(across) < 6.5) return { track: i, way, k };
       }
     }
     return null;
@@ -212,7 +237,7 @@ export class Metro {
 
   /** Underground stations have no hall of ours to wait in: from the entrance one goes straight to the next train. */
   entrance(x: number, z: number) {
-    for (const [s, list] of this.doors) if (s.open && s.h < 5 && this.tracks[s.at[0]].length > 3000 && list.some((d) => Math.hypot(d.x - x, d.z - z) < 7)) return s;
+    for (const [s, list] of this.doors) if (s.open && s.h < 5 && !this.onGround(s) && this.tracks[s.at[0]].length > 3000 && list.some((d) => Math.hypot(d.x - x, d.z - z) < 7)) return s;
     return null;
   }
 
@@ -231,12 +256,12 @@ export class Metro {
   /** Where someone stands after getting off here: on the platform beside the train, or in the street by an underground entrance. */
   exit(s: MetroStation, r: Train) {
     const st = this.state(r);
-    if (s.h < 5) return { ...(this.doors.get(s)?.[0] ?? { x: s.x, z: s.z }), y: null, heading: st.heading };
+    if (s.h < 5 && !this.onGround(s)) return { ...(this.doors.get(s)?.[0] ?? { x: s.x, z: s.z }), y: null, heading: st.heading };
     // Platforms are on the outer side of each track: to the left of a train that keeps left.
     const m = this.frame(s.x, 0, s.z, s.angle);
     const side = Math.sign(new THREE.Vector3(st.x, 0, st.z).applyMatrix4(m.clone().invert()).z) || 1;
-    const p = new THREE.Vector3(-6, 0, side * 6).applyMatrix4(m);
-    return { x: p.x, z: p.z, y: s.h + 1.05, heading: Math.atan2(p.x - st.x, p.z - st.z) };
+    const p = new THREE.Vector3(-6, 0, side * (this.onGround(s) ? 6.4 : 6)).applyMatrix4(m);
+    return { x: p.x, z: p.z, y: s.h + ofTrack(this.tracks[s.at[0]]).deck, heading: Math.atan2(p.x - st.x, p.z - st.z) };
   }
 
   /** Where a train is `time` seconds after leaving the first end: eases away from and into every stop. */
@@ -296,6 +321,220 @@ export class Metro {
     this.cars = (b.build(this.materials).children as THREE.Mesh[]).map(inst);
     this.tint = (c.build(this.materials).children as THREE.Mesh[]).map(inst);
     for (const im of this.tint) for (let i = 0; i < 120; i++) im.setColorAt(i, new THREE.Color('#fff'));
+  }
+
+  private speedOf(t: Track, way: number, k: number) {
+    const m = this.mirror(t, way);
+    const c = this.clock(t, way, k);
+    return Math.abs(this.place(m, Math.min(t.time - 0.01, c + 0.5)) - this.place(m, c)) * 2;
+  }
+
+  /** Suburban electric coaches: corrugated sides in purple and cream, open doorways, barred windows; and the driving cab. */
+  private makeCoaches() {
+    const L = EMU.car - 0.6;
+    const [purple, cream] = ['#5a2a6e', '#d9d2bf'];
+    const make = (b: MeshBuilder) => {
+      const s = new THREE.Shape([[-1.5, 0], [1.5, 0], [1.6, 0.5], [1.6, 2.3], [1.35, 2.85], [0.7, 3.12], [-0.7, 3.12], [-1.35, 2.85], [-1.6, 2.3], [-1.6, 0.5]].map(([a, c]) => new THREE.Vector2(a, c)));
+      b.add(new THREE.ExtrudeGeometry(s, { depth: L, bevelEnabled: false }).translate(0, 0.62, -L / 2), purple, 'smooth');
+      for (const k of [-1, 1]) {
+        b.add(boxAt(0.03, 0.95, L - 0.1, k * 1.605, 1.75, 0), cream, 'smooth').add(boxAt(0.035, 0.09, L - 0.1, k * 1.607, 1.42, 0), '#c9a23a', 'smooth');
+        // Four wide doorways that stay open, a grab pole in each; windows with bars between them.
+        for (let i = 0; i < 4; i++) {
+          const z = -L / 2 + (L * (i + 0.5)) / 4;
+          b.add(boxAt(0.05, 2.0, 1.3, k * 1.6, 0.86, z), '#141518', 'smooth').add(cylAt(0.022, 0.022, 2.0, k * 1.64, 0.86, z, 6), '#c9ccce', 'chrome');
+          for (const d of [-0.68, 0.68]) b.add(boxAt(0.07, 2.05, 0.06, k * 1.61, 0.84, z + d), '#aab0b4', 'metal');
+        }
+        for (let i = 0; i < 12; i++) {
+          const z = -L / 2 + (L * (i + 0.5)) / 12;
+          if (i % 3 === 1) continue;
+          b.add(boxAt(0.04, 0.72, 1.12, k * 1.615, 1.92, z), '#1a2126', 'window');
+          for (let q = 0; q < 4; q++) b.add(boxAt(0.05, 0.025, 1.12, k * 1.62, 2.02 + q * 0.16, z), '#aab0b4', 'metal');
+        }
+        for (let q = 0; q < 4; q++) b.add(boxAt(0.02, 0.03, L - 0.2, k * 1.615, 0.85 + q * 0.13, 0), '#4b2160', 'smooth');
+      }
+      b.add(boxAt(2.4, 0.4, L - 1.4, 0, 0.3, 0), '#2b2d30', 'metal');
+      for (const w of [-6.8, 6.8]) for (const a of [-1.3, 1.3]) for (const k of [-1, 1]) b.add(new THREE.CylinderGeometry(0.46, 0.46, 0.14, 16).rotateZ(Math.PI / 2).translate(k * 0.86, 0.46, w + a), '#2b2d30', 'metal');
+      for (let i = 0; i < 6; i++) b.add(boxAt(0.7, 0.22, 0.9, i % 2 ? 0.45 : -0.45, 3.72, -L / 2 + 2 + i * 3.2), '#8d9296', 'metal');
+      return b;
+    };
+    const cab = make(new MeshBuilder());
+    const f = L / 2;
+    cab.add(boxAt(3.05, 1.25, 0.16, 0, 1.95, f + 0.02), cream, 'smooth').add(boxAt(2.7, 0.85, 0.1, 0, 2.25, f + 0.09), '#12181d', 'window').add(boxAt(0.12, 0.9, 0.12, 0, 2.22, f + 0.1), cream, 'smooth');
+    cab.add(boxAt(3.05, 0.85, 0.14, 0, 0.95, f + 0.02), '#d8a51e', 'smooth').add(boxAt(1.7, 0.34, 0.08, 0, 3.2, f + 0.02), '#101113', 'smooth').add(boxAt(1.6, 0.24, 0.02, 0, 3.25, f + 0.07), '#ff9a2e', 'lamp');
+    for (const k of [-1.1, 1.1]) cab.add(new THREE.CylinderGeometry(0.15, 0.15, 0.1, 14).rotateX(Math.PI / 2).translate(k, 1.45, f + 0.12), '#fff7dd', 'lamp').add(boxAt(0.2, 0.12, 0.05, k, 1.1, f + 0.1), '#c0281f', 'lamp');
+    cab.add(new THREE.ConeGeometry(1.35, 0.7, 4, 1, true).rotateY(Math.PI / 4).scale(1, -1, 0.4).translate(0, 0.42, f + 0.12), '#d8a51e', 'metal');
+    // Pantograph up to the wire.
+    for (const k of [-0.6, 0.6]) cab.add(limb(new THREE.Vector3(k, 3.75, 3), new THREE.Vector3(k * 0.8, 4.5, 4.1), 0.03, 0.03, 5), '#a33a2c', 'metal').add(limb(new THREE.Vector3(k * 0.8, 4.5, 4.1), new THREE.Vector3(k * 0.7, 5.25, 3.1), 0.025, 0.025, 5), '#a33a2c', 'metal');
+    cab.add(boxAt(1.7, 0.05, 0.28, 0, 5.24, 3.1), '#6d7276', 'metal');
+    const inst = (kind: 'cab' | 'trailer') => (o: THREE.Object3D) => {
+      const m = o as THREE.Mesh;
+      const im = new THREE.InstancedMesh(m.geometry, m.material as THREE.Material, 120);
+      im.count = 0;
+      im.frustumCulled = false;
+      im.castShadow = im.receiveShadow = true;
+      im.userData[kind] = true;
+      this.group.add(im);
+      return im;
+    };
+    this.coaches = [...cab.build(this.materials).children.map(inst('cab')), ...make(new MeshBuilder()).build(this.materials).children.map(inst('trailer'))];
+  }
+
+  /** Track on the ground: ballast, sleepers, rails for both directions, masts and the wire. */
+  private permanentWay(t: Track, i0: number, i1: number) {
+    const b = new MeshBuilder();
+    const p = { x: 0, y: 0, z: 0, dx: 0, dz: 0 };
+    const [s0, s1] = [t.run[i0], t.run[i1]];
+    const sweep = (u: number, w: number, y: number, h: number, color: string, key: MatKey) => {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      for (let k = i0; k <= i1; k++) {
+        this.sample(t, t.run[k], p);
+        for (const [a, v] of [[u - w / 2, y - h], [u - w / 2, y], [u + w / 2, y], [u + w / 2, y - h]]) pos.push(p.x - p.dz * a, v, p.z + p.dx * a);
+        if (k > i0) for (let q = 0; q < 3; q++) {
+          const n = (k - i0) * 4 + q;
+          idx.push(n - 4, n - 3, n, n - 3, n + 1, n);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx.reverse());
+      const f = g.toNonIndexed();
+      f.computeVertexNormals();
+      if (f.attributes.normal.getY(6) < -0.5) {
+        g.setIndex(idx.reverse());
+        const r = g.toNonIndexed();
+        r.computeVertexNormals();
+        b.add(r, color, key);
+      } else b.add(f, color, key);
+    };
+    sweep(0, 10.4, 0.24, 0.3, '#8a8176', 'ballast');
+    const T0 = EMU.track;
+    for (const k of [-1, 1]) for (const r of [-0.838, 0.838]) sweep(k * T0 + r, 0.075, 0.5, 0.16, '#7f7468', 'metal');
+    for (let s = Math.ceil(s0 / 1.3) * 1.3; s < s1; s += 1.3) {
+      this.sample(t, s, p);
+      const m = this.frame(p.x, 0, p.z, Math.atan2(p.dz, p.dx));
+      for (const k of [-1, 1]) b.add(boxAt(0.25, 0.12, 2.7, 0, 0.23, k * T0), '#a59d90', 'concrete', m);
+    }
+    for (let s = Math.ceil(s0 / 54) * 54; s < s1; s += 54) {
+      this.sample(t, s, p);
+      const m = this.frame(p.x, 0, p.z, Math.atan2(p.dz, p.dx));
+      // Catenary masts with their arms on both sides.
+      for (const k of [-1, 1]) {
+        const q = new THREE.Vector3(0, 0, k * 6).applyMatrix4(m);
+        if (!this.streets.offLane(q.x, q.z)) continue;
+        b.add(boxAt(0.22, 7.6, 0.22, 0, 0, k * 6), '#9aa0a3', 'metal', m).add(limb(new THREE.Vector3(0, 7.2, k * 6), new THREE.Vector3(0, 6.6, k * T0), 0.035, 0.035, 5), '#9aa0a3', 'metal', m).add(limb(new THREE.Vector3(0, 6.1, k * 6), new THREE.Vector3(0, 6.6, k * T0), 0.03, 0.03, 5), '#9aa0a3', 'metal', m).add(cylAt(0.06, 0.06, 0.3, 0, 6.95, k * 5.6, 7), '#7a3f2a', 'smooth', m);
+        this.colliders.addCentered(q.x, q.z, 0.4, 0.4, 7);
+      }
+    }
+    for (const k of [-1, 1]) for (const [y, r] of [[5.55, 0.022], [6.55, 0.018]]) {
+      for (let s = s0; s < s1 - 1; s += 27) {
+        this.sample(t, s, p);
+        const a = new THREE.Vector3(p.x - p.dz * k * T0, y, p.z + p.dx * k * T0);
+        this.sample(t, Math.min(s1, s + 27), p);
+        b.add(limb(a, new THREE.Vector3(p.x - p.dz * k * T0, y, p.z + p.dx * k * T0), r, r, 3), '#2b2622', 'smooth');
+      }
+    }
+    // Planks where a street goes over, with the gate's posts.
+    for (const [, , x, z] of this.map.gates ?? []) {
+      const c = Math.floor((i0 + i1) / 2);
+      if (Math.hypot(t.pts[c * 3] - x, t.pts[c * 3 + 1] - z) > (s1 - s0) / 2 + 2) continue;
+      let best = 0;
+      let near = Infinity;
+      for (let s = s0; s <= s1; s += 2) {
+        this.sample(t, s, p);
+        const d = Math.hypot(p.x - x, p.z - z);
+        if (d < near) [near, best] = [d, s];
+      }
+      if (near > 3) continue;
+      this.sample(t, best, p);
+      const m = this.frame(p.x, 0, p.z, Math.atan2(p.dz, p.dx));
+      b.add(boxAt(9, 0.46, 12, 0, 0, 0), '#5c5b5a', 'asphalt', m);
+    }
+    return b.build(this.materials);
+  }
+
+  /** A suburban halt: two long platforms with sheet roofs, yellow name boards, a footbridge across the tracks. */
+  private halt(s: MetroStation) {
+    const b = new MeshBuilder();
+    const group = new THREE.Group();
+    const m = this.frame(s.x, 0, s.z, s.angle);
+    const L = 204;
+    const top = s.h + EMU.deck;
+    const [z0, z1] = [4.55, 9.6];
+    const boardAt = (text: string, sub: string | undefined, x: number, y: number, z: number, back: boolean, w = 4.6, h = 1.5) => {
+      const q = nameBoard(text, sub, w, h);
+      q.applyMatrix4(m.clone().multiply(new THREE.Matrix4().makeRotationY(back ? Math.PI : 0).setPosition(x, y, z)));
+      group.add(q);
+    };
+    const doors: Array<{ x: number; z: number; turn: number }> = [];
+    const v = new THREE.Vector3();
+    for (const k of [-1, 1]) {
+      const mid = (k * (z0 + z1)) / 2;
+      b.add(boxAt(L, top + 0.05, z1 - z0, 0, -0.05, mid), '#b9b2a4', 'concrete', m).add(boxAt(L, 0.03, z1 - z0 - 0.1, 0, top, mid), '#a59d90', 'paving', m);
+      b.add(boxAt(L, 0.035, 0.45, 0, top, k * (z0 + 0.35)), '#e0b51c', 'smooth', m).add(boxAt(L, 0.036, 0.1, 0, top, k * (z0 + 0.05)), '#f0ede2', 'smooth', m);
+      floors.add(m, -L / 2, L / 2, k > 0 ? z0 : -z1, k > 0 ? z1 : -z0, top);
+      // Ramps down at both ends; the one that comes out furthest from the rails is the way in.
+      for (const e of [-1, 1]) {
+        const f = m.clone().multiply(new THREE.Matrix4().makeRotationY(e > 0 ? Math.PI : 0).setPosition(e * (L / 2 + 9), 0, mid));
+        b.add(new THREE.BoxGeometry(Math.hypot(9, top), 0.2, z1 - z0).rotateZ(Math.atan2(top, 9)).translate(4.5, top / 2 - 0.1, 0), '#b0a99c', 'concrete', f);
+        floors.add(f, -0.2, 9.1, -(z1 - z0) / 2, (z1 - z0) / 2, 0.02, top);
+        v.set(-1.5, 0, 0).applyMatrix4(f);
+        const a = new THREE.Vector3(1, 0, 0).transformDirection(f);
+        if (this.solid(v.x, v.z) === 'free') doors.push({ x: v.x, z: v.z, turn: Math.atan2(a.x, a.z) });
+      }
+      // Roofs over the middle, on steel posts.
+      for (let i = -3; i <= 3; i++) {
+        const x = i * 15;
+        if (Math.abs(i) !== 2 || k < 0) {
+          b.add(boxAt(0.24, 4.2, 0.24, x, top, mid), '#6f3f7f', 'metal', m).add(limb(new THREE.Vector3(x, top + 3.2, mid), new THREE.Vector3(x, top + 4.4, mid + 2.4), 0.06, 0.05, 5), '#6f3f7f', 'metal', m).add(limb(new THREE.Vector3(x, top + 3.2, mid), new THREE.Vector3(x, top + 4.4, mid - 2.4), 0.06, 0.05, 5), '#6f3f7f', 'metal', m);
+          const q = v.set(x, 0, mid).applyMatrix4(m);
+          this.colliders.addCentered(q.x, q.z, 0.35, 0.35, 5);
+        }
+        if (i < 3) {
+          b.add(new THREE.BoxGeometry(15.1, 0.07, 3.1).rotateX(k * 0.12).translate(x + 7.5, top + 4.45, mid - 1.45), '#a9b2b6', 'metal', m).add(new THREE.BoxGeometry(15.1, 0.07, 3.1).rotateX(-k * 0.12).translate(x + 7.5, top + 4.45, mid + 1.45), '#a9b2b6', 'metal', m);
+          b.add(boxAt(1.25, 0.06, 0.14, x + 7.5, top + 4.0, mid), '#f2f6ff', 'lamp', m);
+          // Granite benches back to back, and a bookstall or tea stall here and there.
+          b.add(boxAt(2.2, 0.08, 0.9, x + 5, top + 0.42, mid), '#6d6a66', 'concrete', m).add(boxAt(0.2, 0.42, 0.7, x + 4.2, top, mid), '#8b867f', 'concrete', m).add(boxAt(0.2, 0.42, 0.7, x + 5.8, top, mid), '#8b867f', 'concrete', m).add(boxAt(2.2, 0.5, 0.07, x + 5, top + 0.5, mid), '#6d6a66', 'concrete', m);
+        }
+      }
+      const sx = k * 30 - 12;
+      b.add(boxAt(3.2, 1.05, 1.5, sx, top, mid + k * 0.9), '#2f6b4a', 'smooth', m).add(boxAt(3.3, 0.06, 1.6, sx, top + 1.05, mid + k * 0.9), '#c9ccce', 'metal', m).add(boxAt(3.2, 0.55, 1.5, sx, top + 2.35, mid + k * 0.9), '#2f6b4a', 'smooth', m).add(boxAt(3.2, 1.3, 0.05, sx, top + 1.05, mid + k * 1.62), '#4a3f33', 'smooth', m);
+      for (let i = 0; i < 14; i++) b.add(boxAt(0.17, 0.3, 0.12, sx - 1.4 + (i % 7) * 0.45, top + 1.2 + Math.floor(i / 7) * 0.5, mid + k * 1.52), ['#a63a2c', '#c08a2e', '#32588a', '#d3b866', '#3d6a4c'][i % 5], 'smooth', m);
+      const q = v.set(sx, 0, mid + k * 0.9).applyMatrix4(m);
+      this.colliders.addCentered(q.x, q.z, 2, 2, 3.4);
+      // Name boards: big ones at the ends, smaller along the platform.
+      for (const x of [-86, 86]) {
+        for (const d of [-2, 2]) b.add(boxAt(0.12, 2.6, 0.12, x + d, top, k * (z1 - 0.5)), '#4a4d50', 'metal', m);
+        boardAt(s.name, s.ta, x, top + 1.85, k * (z1 - 0.58), k > 0);
+        boardAt(s.name, s.ta, x, top + 1.85, k * (z1 - 0.42), k < 0);
+      }
+      for (const x of [-38, 8, 40]) for (const f of [false, true]) boardAt(s.name, undefined, x, top + 3.3, mid + (f ? -0.03 : 0.03), f, 2.6, 0.5);
+      b.add(boxAt(L, 1.25, 0.12, 0, top, k * z1), '#d8cfb8', 'flat', m).add(boxAt(L, 0.3, 0.13, 0, top + 0.95, k * z1), '#6f3f7f', 'smooth', m);
+      // Wall only where nobody needs to come in from the side.
+      const wa = v.set(0, 0, k * z1).applyMatrix4(m).clone();
+      const wd = new THREE.Vector3(1, 0, 0).transformDirection(m);
+      const wn = new THREE.Vector3(0, 0, 1).transformDirection(m);
+      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([a, c]) => [wa.x + (wd.x * a * L) / 2 + wn.x * c * 0.1, wa.z + (wd.z * a * L) / 2 + wn.z * c * 0.1]);
+      this.colliders.addShape(new Float32Array(pts), top + 1.2);
+      // Footbridge stairs, up from each platform.
+      const up = 6.1;
+      const run = 10.5;
+      const f = m.clone().multiply(new THREE.Matrix4().setPosition(54 - run, top, k * (z1 - 1.5)));
+      const n = 34;
+      for (let i = 0; i < n; i++) b.add(boxAt(run / n + 0.03, 0.18, 2.1, (run * (i + 0.5)) / n, (up * i) / n, 0), i % 2 ? '#c9c3b7' : '#b9b3a6', 'concrete', f);
+      b.add(new THREE.BoxGeometry(Math.hypot(run, up), 0.25, 2.2).rotateZ(Math.atan2(up, run)).translate(run / 2, up / 2 - 0.25, 0), '#8d9296', 'metal', f);
+      for (const e of [-1.12, 1.12]) b.add(new THREE.BoxGeometry(Math.hypot(run, up), 1, 0.05).rotateZ(Math.atan2(up, run)).translate(run / 2, up / 2 + 0.6, e), '#6f3f7f', 'metal', f);
+      floors.add(f, -0.3, run + 0.1, -1.05, 1.05, top, top + up);
+      b.add(boxAt(0.3, up - 0.4, 0.3, run + 0.2, 0, -0.9), '#8d9296', 'metal', f).add(boxAt(0.3, up - 0.4, 0.3, run + 2.3, 0, -0.9), '#8d9296', 'metal', f);
+    }
+    const by = top + 6.1;
+    b.add(boxAt(2.8, 0.22, z1 * 2 - 0.4, 55.3, by - 0.24, 0), '#8d9296', 'metal', m).add(boxAt(2.7, 0.03, z1 * 2 - 0.5, 55.3, by - 0.02, 0), '#a59d90', 'concrete', m).add(boxAt(3.2, 0.06, z1 * 2 + 0.6, 55.3, by + 2.7, 0), '#a9b2b6', 'metal', m);
+    b.add(boxAt(0.05, 1.1, z1 * 2 - 0.4, 56.7, by, 0), '#6f3f7f', 'metal', m).add(boxAt(0.05, 1.1, z1 * 2 - 5.4, 53.95, by, 0), '#6f3f7f', 'metal', m);
+    for (let z = -z1 + 0.4; z <= z1; z += 3) for (const x of [53.95, 56.7]) b.add(boxAt(0.07, 2.7, 0.07, x, by, z), '#6f3f7f', 'metal', m);
+    floors.add(m, 53.9, 56.6, -z1 + 0.3, z1 - 0.3, by);
+    this.doors.set(s, doors);
+    group.add(b.build(this.materials));
+    return group;
   }
 
   private frame(x: number, y: number, z: number, angle: number) {
@@ -614,6 +853,54 @@ export class Metro {
     return group;
   }
 
+  /** The next trains at a station: which line's end they run to, and in how many seconds they pull in. */
+  due(s: MetroStation) {
+    const t = this.tracks[s.at[0]];
+    const out: Array<{ to: string; left: number; here: boolean; way: 1 | -1 }> = [];
+    if (!running(t)) return out;
+    for (const way of [1, -1] as const) {
+      const m = this.mirror(t, way);
+      const at = m.names.indexOf(s);
+      let arrive = 0;
+      for (let k = 1; k <= at; k++) arrive += (m.stops[k] - m.stops[k - 1]) / SPEED + 4 + (k > 1 ? DWELL : 0);
+      const last = m.names.filter(Boolean).at(-1)!;
+      if (last === s) continue;
+      for (let k = 0; k < Math.ceil(t.time / HEADWAY); k++) {
+        const left = arrive - this.clock(t, way, k);
+        if (left > -DWELL && left < 400) out.push({ to: last.name, left: Math.max(0, left), here: left <= 0, way });
+      }
+    }
+    return out.sort((a, b) => a.left - b.left);
+  }
+
+  /** The station someone is in or right beside. */
+  stationAt(x: number, y: number, z: number) {
+    for (const s of this.map.stations) {
+      const g = this.onGround(s);
+      if (!s.open || Math.abs(s.x - x) > 125 || Math.abs(s.z - z) > 125) continue;
+      const c = Math.cos(s.angle);
+      const n = Math.sin(s.angle);
+      const along = Math.abs((s.x - x) * c + (s.z - z) * n);
+      const across = Math.abs(-(s.x - x) * n + (s.z - z) * c);
+      if (along < (g ? 104 : 66) && across < 11 && (s.h > 5 ? y > s.h - 7 : g ? y > 0.6 : along < 40)) return s;
+    }
+    return null;
+  }
+
+  /** Where people wait on the platforms near by. */
+  *waiters(x: number, z: number, reach: number) {
+    const v = new THREE.Vector3();
+    for (const s of this.map.stations) {
+      const g = this.onGround(s);
+      if (!s.open || (!g && s.h < 5) || !this.doors.has(s) || Math.hypot(s.x - x, s.z - z) > reach + 60) continue;
+      const m = this.frame(s.x, 0, s.z, s.angle);
+      for (const k of [-1, 1]) for (const q of g ? [-70, -34, -21, 20, 34, 78] : [-42, -20, 6, 48]) {
+        v.set(q + 2.4, 0, k * 6.1).applyMatrix4(m);
+        if (Math.hypot(v.x - x, v.z - z) < reach) yield { id: `plat${s.x}:${k}:${q}`, x: v.x, z: v.z, turn: -s.angle + (k > 0 ? Math.PI : 0), kind: 'platform', y: s.h + ofTrack(this.tracks[s.at[0]]).deck };
+      }
+    }
+  }
+
   private waiting = false;
   private plan(x: number, z: number) {
     this.waiting = false;
@@ -624,6 +911,10 @@ export class Metro {
         const j = Math.min(t.n - 1, i + CHUNK);
         const c = Math.floor((i + j) / 2);
         const d = Math.hypot(t.pts[c * 3] - x, t.pts[c * 3 + 1] - z);
+        if (t.ground) {
+          this.want(`${k}:${i}`, d, () => this.permanentWay(t, i, j));
+          continue;
+        }
         if (Math.max(t.pts[i * 3 + 2], t.pts[c * 3 + 2], t.pts[j * 3 + 2]) < 1.2) continue;
         this.want(`${k}:${i}`, d, () => this.span(t, i, j));
       }
@@ -632,7 +923,7 @@ export class Metro {
       const d = Math.hypot(s.x - x, s.z - z);
       // Its stairs need to know where the pavement is: wait for the ground around it.
       const known = [[0, 0], [60, 0], [-60, 0], [0, 60], [0, -60]].every(([u, v]) => this.solid(s.x + u, s.z + v) !== 'unknown');
-      if (known || this.pieces.has(`s${k}`)) this.want(`s${k}`, d, () => this.station(s));
+      if (known || this.pieces.has(`s${k}`)) this.want(`s${k}`, d, () => (this.onGround(s) ? this.halt(s) : this.station(s)));
       else if (d < 700) this.waiting = true;
     });
     this.queue.sort((a, b) => a.d - b.d);
@@ -662,25 +953,39 @@ export class Metro {
     if (Math.hypot(x - this.at.x, z - this.at.y) > 90 || (this.waiting && !this.queue.length && Math.floor(this.t) !== Math.floor(this.t - dt))) this.plan(x, z);
     if (this.queue.length) this.build();
     // Trains.
+    for (const im of this.coaches) im.count = 0;
     const p = { x: 0, y: 0, z: 0, dx: 0, dz: 0 };
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
     let n = 0;
-    const trainLength = CARS * CAR;
+    let e = 0;
+    this.seen = [];
     for (const t of this.tracks) {
-      if (!t.open || t.length < 3000) continue;
+      if (!running(t)) continue;
+      const o = ofTrack(t);
+      const trainLength = o.cars * o.car;
       const trains = Math.ceil(t.time / HEADWAY);
       for (const way of [1, -1]) {
         for (let k = 0; k < trains; k++) {
           const s = this.place(this.mirror(t, way), this.clock(t, way, k));
-          for (let q = 0; q < CARS && n < 120; q++) {
-            let at = s + trainLength / 2 - (q + 0.5) * CAR;
+          if (t.ground) {
+            this.sample(t, way > 0 ? s : t.length - s, p);
+            if (Math.abs(p.x - x) + Math.abs(p.z - z) < 1500) this.seen.push({ x: p.x, z: p.z, v: this.speedOf(t, way, k), half: trainLength / 2 });
+          }
+          for (let q = 0; q < o.cars && (t.ground ? e : n) < 120; q++) {
+            let at = s + trainLength / 2 - (q + 0.5) * o.car;
             if (at < 2 || at > t.length - 2) continue;
             if (way < 0) at = t.length - at;
             this.sample(t, at, p);
             if (p.y < -5 || Math.abs(p.x - x) + Math.abs(p.z - z) > 1500) continue;
             // Left-hand running, like the roads.
-            m.makeRotationY(Math.atan2(p.dx, p.dz)).setPosition(p.x + p.dz * TRACK * way, p.y + 0.2, p.z - p.dx * TRACK * way);
+            const cab = q === 0 ? way : q === o.cars - 1 ? -way : 0;
+            m.makeRotationY(Math.atan2(p.dx, p.dz) + (t.ground && cab < 0 ? Math.PI : 0)).setPosition(p.x + p.dz * o.track * way, p.y + 0.2, p.z - p.dx * o.track * way);
+            if (t.ground) {
+              for (const im of this.coaches) if (cab ? !im.userData.trailer : !im.userData.cab) im.setMatrixAt(im.count++, m);
+              e++;
+              continue;
+            }
             for (const im of this.cars) im.setMatrixAt(n, m);
             for (const im of this.tint) {
               im.setMatrixAt(n, m);
@@ -691,6 +996,10 @@ export class Metro {
         }
       }
     }
+    for (const im of this.coaches) {
+      im.visible = im.count > 0;
+      im.instanceMatrix.needsUpdate = true;
+    }
     for (const im of [...this.cars, ...this.tint]) {
       im.count = n;
       im.visible = n > 0;
@@ -698,4 +1007,32 @@ export class Metro {
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
   }
+}
+
+/** Railway name board: black on yellow, Tamil above, English below. */
+function nameBoard(text: string, ta: string | undefined, w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = 768;
+  c.height = Math.round((768 * h) / w);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#f0c31c';
+  g.fillRect(0, 0, 768, c.height);
+  g.strokeStyle = '#17181a';
+  g.lineWidth = 6;
+  g.strokeRect(9, 9, 750, c.height - 18);
+  g.fillStyle = '#17181a';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const line = (t: string, y: number, size: number, family: string) => {
+    g.font = `800 ${size}px ${family}`;
+    g.fillText(t, 384, y, 710);
+  };
+  if (ta) {
+    line(ta, c.height * 0.33, c.height * 0.3, '"Noto Sans Tamil", system-ui, sans-serif');
+    line(text, c.height * 0.7, c.height * 0.33, '"DM Sans Variable", system-ui, sans-serif');
+  } else line(text, c.height * 0.53, c.height * 0.52, '"DM Sans Variable", system-ui, sans-serif');
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: 0.12 }));
 }

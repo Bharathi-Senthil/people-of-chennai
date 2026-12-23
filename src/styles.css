@@ -598,6 +598,9 @@ body[data-state='play'] .play-only {
 }
 #map-tabs {
   position: absolute;
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  scrollbar-width: none;
   left: max(24px, env(safe-area-inset-left));
   top: 100px;
   display: flex;
@@ -607,6 +610,7 @@ body[data-state='play'] .play-only {
   background: var(--glass);
 }
 #map-tabs button {
+  flex: none;
   min-height: 34px;
   padding: 0 1.1em;
   border-radius: 999px;
@@ -1402,4 +1406,59 @@ body:has(#next:not([hidden])) #toast {
 #garage button[aria-pressed='true'] {
   background: var(--marigold);
   color: #2a1600;
+}
+
+/* Announcements: what the loudspeaker says, in both languages. */
+#caption {
+  position: absolute;
+  left: 50%;
+  top: 134px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 12px 18px 12px 14px;
+  border-radius: 16px;
+  background: rgba(14, 21, 36, 0.82);
+  backdrop-filter: blur(14px);
+  color: #f3f5f8;
+  opacity: 0;
+  transform: translate(-50%, -8px);
+  transition: opacity 0.35s, transform 0.35s;
+  pointer-events: none;
+}
+#caption.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+#caption svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  fill: none;
+  stroke: var(--marigold);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#caption p {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+#caption .ta {
+  font-size: 13px;
+  opacity: 0.78;
+}
+body.touch #caption {
+  top: 262px;
+  padding: 10px 14px 10px 12px;
+}
+body.touch #map header p {
+  font-size: 0.78rem;
+  white-space: nowrap;
 }

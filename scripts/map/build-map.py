@@ -25,6 +25,8 @@ from shapely import STRtree
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
+import transit
+
 SRC, OUT = sys.argv[1], sys.argv[2]
 LAT0, LON0 = 13.03368, 80.26989
 KY = 110637.0  # metres per degree of latitude at 13 N (WGS84)
@@ -598,6 +600,14 @@ def main():
         if 'clear' in m:  # a forecourt with something of ours on it
             cleared.append(Point(xz(m['clear'][1], m['clear'][0])).buffer(m['clear'][2]))
         print('site', m['id'], len(found), [round(q.area) for q in found][:12])
+    # The airport's terminals get models of their own.
+    T = transit.load(SRC.split(',')[0])
+    ends = [(name, Polygon([xz(*q) for q in p])) for kind, name, p in T['air'] if kind == 'terminal' and 'Cargo' not in name and len(p) > 3]
+    sites.append(dict(id='airport', names=[n for n, _ in ends], parts=[footprint(g.buffer(0)) for _, g in ends]))
+    cleared += [g.buffer(2) for _, g in ends]
+    air = transit.airport(T, xz)
+    json.dump(air, open(os.path.join(OUT, 'airport.json'), 'w'), separators=(',', ':'))
+    cleared += [Polygon(list(zip(a[::2], a[1::2]))).buffer(1) for a in air['aprons'] if len(a) > 6]
     clear = unary_union(cleared)
     shapely.prepare(clear)
 
@@ -727,6 +737,9 @@ def main():
                 floors = 3 + int(u * 3) + (2 if main and u > .6 else 0)
             else:
                 floors = 2 + int(u * 3)
+            # Nothing here is a needle: a small footprint with a very tall reading is a mast, a tank or a neighbour's height.
+            if not r['num_floors']:
+                floors = min(floors, int(3 + math.sqrt(a) * .55))
             cls = r['class']
             at_work = [offices[j] for j in office_t.query(c, predicate='within')] if a > 260 else []
             if at_work and cls not in ('hospital', 'dormitory', 'apartments', 'parking', 'temple'):
@@ -776,11 +789,35 @@ def main():
 
     # Nothing stands under or through a viaduct or an elevated station.
     tracks, stops = metro(seg, infra)
+    locals_, halts = transit.suburban(T, xz, COVER)
+    for h in halts:
+        h['at'][0] += len(tracks)
+    tracks += locals_
+    stops += halts
+    # Where roads go over the rails: vehicles wait for the train.
+    gates = []
+    rails = [LineString([(p[i], p[i + 1]) for i in range(0, len(p), 3)]) for p in (t['pts'] for t in locals_)]
+    for i, e in enumerate(edges):
+        if e[2] <= CLASS['living_street']:
+            for l in rails:
+                q = LineString(e[6]).intersection(l)
+                if not q.is_empty:
+                    c = q.centroid
+                    gates.append([i, round(LineString(e[6]).project(c), 1), round(c.x, 1), round(c.y, 1)])
+    print('level crossings', len(gates))
+    json.dump(transit.buses(T, xz, edges, CLASS), open(os.path.join(OUT, 'busroutes.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
     G['viaduct'] = [LineString([(p[i], p[i + 1]), (p[i + 3], p[i + 4])]).buffer(6) for p in (t['pts'] for t in tracks) for i in range(0, len(p) - 3, 3) if p[i + 2] > 5]
     for s in stops:
         if s['h'] > 5:
             c, n = math.cos(s['angle']) * 65, math.sin(s['angle']) * 65
             G['viaduct'].append(LineString([(s['x'] - c, s['z'] - n), (s['x'] + c, s['z'] + n)]).buffer(10, cap_style='flat'))
+    # Nor on the suburban tracks and platforms, or on the taxiways.
+    for l in rails:
+        G['viaduct'] += [shapely.ops.substring(l, a, min(l.length, a + 60)).buffer(5.5, cap_style='flat') for a in np.arange(0, l.length - 1, 60)]
+    for s in halts:
+        c, n = math.cos(s['angle']) * 112, math.sin(s['angle']) * 112
+        G['viaduct'].append(LineString([(s['x'] - c, s['z'] - n), (s['x'] + c, s['z'] + n)]).buffer(10.5, cap_style='flat'))
+    G['viaduct'] += [LineString(list(zip(a[::2], a[1::2]))).buffer(14) for a in air['taxi'] if len(a) > 3]
     G['viaduct_t'] = STRtree(G['viaduct'])
     G['viaduct_u'] = unary_union([g.buffer(1.5) for g in G['viaduct']])
     shapely.prepare(G['viaduct_u'])
@@ -911,7 +948,9 @@ def main():
         if any(abs(p.x - q[0]) + abs(p.y - q[1]) < 45 and q[2] == name for q in seen):
             continue
         seen.append((p.x, p.y, name))
-        stops_out.append([d, round(line.length - s if back else s, 1), name])
+        near = [q[1] for q in T['stops'] if math.hypot(xz(*q[0])[0] - p.x, xz(*q[0])[1] - p.y) < 45]
+        refs = list(dict.fromkeys(r.strip().replace(' ', '') for q in near for r in q.split(';') if r.strip()))
+        stops_out.append([d, round(line.length - s if back else s, 1), name] + ([';'.join(refs[:12])] if refs else []))
     json.dump(stops_out, open(os.path.join(OUT, 'busstops.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
     print('bus stops', len(stops_out))
 
@@ -942,7 +981,7 @@ def main():
         return [[int(round(v)) for q in np.asarray(p.exterior.coords)[:-1] for v in q] for p in polys(u, least)]
     meta = dict(
         origin=[LAT0, LON0], scale=[KX, KY], tile=TILE, pack=PACK, bounds=[round(x0), round(z0), round(x1), round(z1)],
-        campuses=campuses, sites=sites, metro=dict(lines=tracks, stations=stops), cover=outline([COVER], 20, 1000),
+        campuses=campuses, sites=sites, metro=dict(lines=tracks, stations=stops, gates=gates), cover=outline([COVER], 20, 1000),
         packs=[f'{a}_{b}' for a, b in packs], names=names, landmarks=marks,
         coast=dict(z0=float(zs[0]), step=16, x=[round(float(v), 1) for v in coast]),
         water=outline(G['water'], 3, 150), park=outline(G['park'] + G['pitch'], 3, 250), sand=outline(G['sand'], 3, 300),

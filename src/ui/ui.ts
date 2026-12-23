@@ -117,6 +117,24 @@ export class UI {
     el.classList.toggle('on', !!text);
   }
 
+  /** An announcement: what the loudspeaker says, first line in Tamil. */
+  caption(text: string | null) {
+    const el = $('#caption');
+    el.classList.toggle('on', !!text);
+    if (text) el.querySelector('p')!.replaceChildren(...text.split('\n').map((t, i, all) => Object.assign(document.createElement('span'), { textContent: t, className: i === 0 && all.length > 1 ? 'ta' : '' })));
+  }
+
+  onGreet(fn: () => void) {
+    $('#greet').addEventListener('click', fn);
+  }
+
+  private greeting?: boolean;
+  setGreet(on: boolean) {
+    if (this.greeting === on) return;
+    this.greeting = on;
+    $('#greet').hidden = !on;
+  }
+
   toast(text: string) {
     const el = $('#toast');
     el.textContent = text;
@@ -286,7 +304,7 @@ export class UI {
     if (this.keysFor !== mode) {
       this.keysFor = mode;
       const words: Record<typeof mode, [string, string, string, string, Array<[string, string]>]> = {
-        walk: ['Walk', 'Back', 'Left', 'Right', [['ShiftLeft', 'Shift · run'], ['KeyF', 'F · get on'], ['KeyC', 'C · sky view']]],
+        walk: ['Walk', 'Back', 'Left', 'Right', [['ShiftLeft', 'Shift · run'], ['KeyF', 'F · get on'], ['KeyG', 'G · wave'], ['KeyC', 'C · sky view']]],
         ride: ['Go', 'Brake', 'Left', 'Right', [['Space', 'Space · handbrake'], ['KeyV', 'V · rider’s view'], ['KeyR', 'R · offer a ride'], ['KeyH', 'H · horn']]],
         drive: ['Go', 'Brake', 'Left', 'Right', [['Space', 'Space · handbrake'], ['KeyV', 'V · driver’s view'], ['KeyH', 'H · horn']]],
         aboard: ['', '', '', '', [['KeyF', 'F · get off'], ['KeyV', 'V · front seat']]],

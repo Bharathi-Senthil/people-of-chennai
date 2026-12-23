@@ -560,7 +560,7 @@ export const FRONT: Record<string, [number, number]> = {
   kapali: E, tank: E, parthasarathy: E, santhome: W, lighthouse: E, cathedral: W, stmarys: W, velankanni: E, vivekananda: E, senate: E, chepaukpalace: E, ripon: S, victoriahall: S,
   central: S, egmore: S, highcourt: S, fort: E, napier: [0.6, 0.8], valluvar: E, lic: S, museum: S, annamemorial: W, mgrmemorial: W, labour: W, gandhi: W, warmemorial: N, schmidt: E, stadium: E,
   // Modern buildings, from their best-known side.
-  ambattur: [0.9, 0.44], tidel: S, olympia: [1, 0.12], wtc: [0.55, -0.83], dlf: [0.3, 1], tcs: [0.9, 0.45], veltech: [-0.35, 0.94],
+  ambattur: [0.9, 0.44], tidel: S, airport: [0.35, 0.94], olympia: [1, 0.12], wtc: [0.55, -0.83], dlf: [0.3, 1], tcs: [0.9, 0.45], veltech: [-0.35, 0.94],
 };
 
 const BUILD: Record<string, (b: MeshBuilder, c: Colliders, m: Landmark, geo: Geo) => void> = {

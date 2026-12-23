@@ -19,6 +19,9 @@
 - Areas are done one at a time, from evidence: `docs/areas/` (method at the foot of `ekkatuthangal.md`), `scripts/map/places.py`. Never show a brand somewhere the data doesn't put it.
   `world/shopfronts.ts` = open shops (trade in `trades.ts`: opening hours, goods, keeper scenes in `hangouts.ts`), `world/worship.ts` = temples, churches, mosques, petrol stations.
 - Two-wheelers are Blender models from `scripts/vehicles/build_bikes.py` (measured from photos), packed by `pack.mjs`, loaded by `entities/bikes.ts`.
+- Airport: layout in `airport.json` (from `scripts/map/transit.py`), `world/airport.ts` (surfaces, bays, timetable, tour), `world/terminal.ts` (terminals, hall, boards), `entities/planes.ts` (airliners).
+  Buses carry real numbers: `busroutes.json`, `world/busroutes.ts`, `Vehicle.route`. Suburban lines are `MetroLine.ground` in `world/metro.ts`; roads crossing them wait (`Traffic.barrier`).
+  Announcements: `core/voice.ts` (`SAY` has the words; always captioned). Greetings: `entities/greet.ts`, poses in `gestures.ts`, `Human.regard/nod/vanakkam/wave`.
 - Above the ground one stands on `floors` (`world/floors.ts`); `Colliders.resolve` takes the height of the feet. `App.aboard` = passenger on a bus or
   train, `App.flight` = sky view, `Lift` = people on the back seat.
 - `Traffic.update` runs after the player has moved, or vehicles lag a frame behind their riders. Things worn on the head are fitted in the rest pose.
