@@ -328,6 +328,34 @@ try {
   check(s1.speed > 3.2, `phone: stick at the rim runs (${s1.speed.toFixed(2)} m/s)`);
   await mob.screenshot({ path: join(out, '05-phone-run.png') });
   await touch('touchEnd', []);
+  // Nothing at the top may cover anything else, on any phone, with the longest names.
+  const clashes = [];
+  for (const [width, height] of [[320, 640], [360, 740], [390, 844], [430, 932], [740, 360], [932, 430]]) {
+    await mob.setViewportSize({ width, height });
+    clashes.push(...(await mob.evaluate((w) => {
+      const $ = (q) => document.querySelector(q);
+      const kept = [$('#met b').textContent, $('#district').textContent, $('#street').textContent, $('#guide').hidden, $('#guide span').textContent, $('#next').hidden, $('#next').textContent];
+      $('#met b').textContent = '12';
+      $('#district').textContent = 'Ekkatuthangal';
+      $('#street').textContent = 'Netaji Subhash Chandra Bose Road';
+      $('#guide').hidden = false;
+      $('#guide span').textContent = 'Chennai Central, 5.4 km';
+      const found = [];
+      for (const next of [false, true]) {
+        $('#next').hidden = !next;
+        $('#next').textContent = 'Next: Ekkattuthangal';
+        const boxes = [...document.querySelectorAll('#top .icon, #where, #met, #minimap, #guide, #next')].filter((e) => e.checkVisibility()).map((e) => [e.id, e.getBoundingClientRect()]);
+        boxes.forEach(([a, r], i) => {
+          if (r.left < 0 || r.right > innerWidth) found.push(`${w}: ${a} off screen`);
+          for (const [b, q] of boxes.slice(i + 1)) if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) found.push(`${w}: ${a} and ${b}`);
+        });
+      }
+      [$('#met b').textContent, $('#district').textContent, $('#street').textContent, $('#guide').hidden, $('#guide span').textContent, $('#next').hidden, $('#next').textContent] = kept;
+      return found;
+    }, width)));
+  }
+  await mob.setViewportSize(vp);
+  check(!clashes.length, `phone: nothing overlaps at the top${clashes.length ? ` (${[...new Set(clashes)].join('; ')})` : ''}`);
   // Software rendering runs at a few fps (dt is capped), so give the slow-down real time.
   await mob.waitForFunction(() => window.__poc().speed < 0.6, null, { timeout: 30_000 }).catch(() => {});
   let s2 = await state();
