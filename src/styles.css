@@ -214,6 +214,61 @@ body[data-state='play'] .play-only {
   font-size: clamp(1.02rem, 1.4vw, 1.2rem);
   text-shadow: 0 1px 12px rgba(5, 10, 20, 0.75);
 }
+.maker {
+  margin: -0.9rem 0 1.5rem;
+  font-size: 0.95rem;
+  text-shadow: 0 1px 12px rgba(5, 10, 20, 0.75);
+}
+.maker a {
+  display: inline-block;
+  padding: 0.35rem 0;
+  font-weight: 700;
+  color: var(--marigold);
+  text-underline-offset: 4px;
+}
+.maker-card {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 0 0 1.1rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-decoration: none;
+  transition: border-color 0.2s ease;
+}
+.maker-card:hover,
+.maker-card:focus-visible {
+  border-color: var(--marigold);
+}
+.maker-card > span:nth-child(2) {
+  flex: 1;
+  display: grid;
+}
+.maker-card b {
+  color: var(--jasmine);
+}
+.maker-card small {
+  font-size: 0.82rem;
+  color: var(--soft);
+}
+.maker-mark {
+  display: grid;
+  place-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--marigold);
+  font-weight: 800;
+  color: #1a1408;
+}
+.maker-card svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
 .loader {
   position: relative;
   display: flex;
